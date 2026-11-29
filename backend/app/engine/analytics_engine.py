@@ -18,9 +18,10 @@ from sqlalchemy.orm import Session
 from app.models.event import StorefrontEvent
 from app.models.order import Order, OrderItem
 from app.models.product import Product, ProductVariant
-from app.models.analytics import GA4Metric
+from app.models.analytics import ExternalAnalyticsMetric, GA4Metric
 from app.schemas.analytics import (
     AnalyticsOverviewResponse,
+    DataCoverage,
     FunnelAnalyticsResponse,
     FunnelStageMetric,
     SegmentBreakdown,
@@ -74,15 +75,20 @@ class AnalyticsEngine:
         )
 
         effective_source = "pixel"
+        sessions_avail = total_sessions > 0
+        views_avail = total_views > 0
+        atcs_avail = total_atcs > 0
+        checkouts_avail = event_counts.get("checkout_started", 0) > 0
 
         # Check GA4 metrics if requested or if pixel events are absent
-        if data_source == "ga4" or (data_source is None and total_views == 0 and total_sessions == 0):
+        if data_source == "ga4" or (data_source in (None, "auto") and total_views == 0 and total_sessions == 0):
             ga4_stmt = (
                 select(
                     func.sum(GA4Metric.sessions).label("sessions"),
                     func.sum(GA4Metric.page_views).label("page_views"),
                     func.sum(GA4Metric.product_views).label("product_views"),
                     func.sum(GA4Metric.add_to_carts).label("add_to_carts"),
+                    func.sum(GA4Metric.checkouts).label("checkouts"),
                 )
                 .where(
                     GA4Metric.store_id == self.store_id,
@@ -97,6 +103,52 @@ class AnalyticsEngine:
                 total_views = int(ga4_row.product_views or ga4_row.page_views or 0)
                 total_atcs = int(ga4_row.add_to_carts or 0)
                 effective_source = "ga4"
+                sessions_avail = total_sessions > 0
+                views_avail = total_views > 0
+                atcs_avail = total_atcs > 0
+                checkouts_avail = int(ga4_row.checkouts or 0) > 0
+
+        # Check External provider (e.g. PostHog) if requested or if pixel & GA4 are absent
+        if data_source == "posthog" or (
+            data_source in (None, "auto")
+            and effective_source == "pixel"
+            and total_views == 0
+            and total_sessions == 0
+        ):
+            ext_rows = self.db.execute(
+                select(ExternalAnalyticsMetric).where(
+                    ExternalAnalyticsMetric.store_id == self.store_id,
+                    ExternalAnalyticsMetric.provider == "posthog",
+                    ExternalAnalyticsMetric.dimension_type == "overall",
+                    ExternalAnalyticsMetric.report_date >= start_date,
+                    ExternalAnalyticsMetric.report_date <= end_date,
+                )
+            ).scalars().all()
+            if ext_rows:
+                sess_vals = [r.sessions for r in ext_rows if r.sessions is not None]
+                pv_vals = [r.product_views for r in ext_rows if r.product_views is not None]
+                pg_vals = [r.page_views for r in ext_rows if r.page_views is not None]
+                atc_vals = [r.add_to_carts for r in ext_rows if r.add_to_carts is not None]
+                chk_vals = [r.checkouts for r in ext_rows if r.checkouts is not None]
+
+                total_sessions = sum(sess_vals) if sess_vals else 0
+                total_views = sum(pv_vals) if pv_vals else (sum(pg_vals) if pg_vals else 0)
+                total_atcs = sum(atc_vals) if atc_vals else 0
+                effective_source = "posthog"
+                sessions_avail = bool(sess_vals)
+                views_avail = bool(pv_vals or pg_vals)
+                atcs_avail = bool(atc_vals)
+                checkouts_avail = bool(chk_vals)
+
+        if data_source == "shopify":
+            total_sessions = 0
+            total_views = 0
+            total_atcs = 0
+            effective_source = "shopify"
+            sessions_avail = False
+            views_avail = False
+            atcs_avail = False
+            checkouts_avail = False
 
         # 2. Financial totals strictly from Orders (Shopify is authoritative)
         orders_stmt = select(
@@ -168,6 +220,17 @@ class AnalyticsEngine:
             or 0
         )
 
+        available_sources = self._get_available_sources(start_date, end_date)
+        missing_metrics = []
+        if not sessions_avail:
+            missing_metrics.append("sessions")
+        if not views_avail:
+            missing_metrics.append("product_views")
+        if not atcs_avail:
+            missing_metrics.append("add_to_carts")
+        if not checkouts_avail:
+            missing_metrics.append("checkouts")
+
         return AnalyticsOverviewResponse(
             period_start=start_date,
             period_end=end_date,
@@ -182,7 +245,66 @@ class AnalyticsEngine:
             gross_profit_per_visitor=gross_profit_per_visitor,
             detected_leaks_count=leaks_count,
             data_source=effective_source,
+            data_coverage=DataCoverage(
+                analytics_source=effective_source,
+                commerce_source="shopify",
+                available_sources=available_sources,
+                sessions_available=sessions_avail,
+                product_views_available=views_avail,
+                add_to_carts_available=atcs_avail,
+                checkouts_available=checkouts_avail,
+                missing_metrics=missing_metrics,
+            ),
         )
+
+    def _get_available_sources(self, start_date: date, end_date: date) -> List[str]:
+        """List which data sources have records in the requested date window."""
+        start_dt = datetime.combine(start_date, datetime.min.time(), tzinfo=timezone.utc)
+        end_dt = datetime.combine(end_date, datetime.max.time(), tzinfo=timezone.utc)
+        sources: List[str] = []
+
+        has_orders = self.db.execute(
+            select(Order.id).where(
+                Order.store_id == self.store_id,
+                Order.order_date >= start_dt,
+                Order.order_date <= end_dt,
+            ).limit(1)
+        ).first()
+        if has_orders:
+            sources.append("shopify")
+
+        has_pixel = self.db.execute(
+            select(StorefrontEvent.id).where(
+                StorefrontEvent.store_id == self.store_id,
+                StorefrontEvent.event_timestamp >= start_dt,
+                StorefrontEvent.event_timestamp <= end_dt,
+            ).limit(1)
+        ).first()
+        if has_pixel:
+            sources.append("pixel")
+
+        has_ga4 = self.db.execute(
+            select(GA4Metric.id).where(
+                GA4Metric.store_id == self.store_id,
+                GA4Metric.report_date >= start_date,
+                GA4Metric.report_date <= end_date,
+            ).limit(1)
+        ).first()
+        if has_ga4:
+            sources.append("ga4")
+
+        ext_providers = self.db.execute(
+            select(ExternalAnalyticsMetric.provider).where(
+                ExternalAnalyticsMetric.store_id == self.store_id,
+                ExternalAnalyticsMetric.report_date >= start_date,
+                ExternalAnalyticsMetric.report_date <= end_date,
+            ).distinct()
+        ).scalars().all()
+        for prov in ext_providers:
+            if prov not in sources:
+                sources.append(prov)
+
+        return sources
 
     def compute_funnel_breakdown(
         self, start_date: date, end_date: date, data_source: Optional[str] = None
@@ -205,7 +327,7 @@ class AnalyticsEngine:
         raw_events = self.db.execute(events_stmt).all()
 
         # Check if GA4 data should be used
-        if data_source == "ga4" or (not raw_events and data_source is None):
+        if data_source == "ga4" or (not raw_events and data_source in (None, "auto")):
             ga4_stmt = (
                 select(GA4Metric).where(
                     GA4Metric.store_id == self.store_id,
@@ -216,6 +338,19 @@ class AnalyticsEngine:
             ga4_records = self.db.execute(ga4_stmt).scalars().all()
             if ga4_records:
                 return self._compute_ga4_funnel(start_date, end_date, ga4_records)
+
+        # Check if PostHog / external provider data should be used
+        if data_source == "posthog" or (not raw_events and data_source in (None, "auto")):
+            ext_records = self.db.execute(
+                select(ExternalAnalyticsMetric).where(
+                    ExternalAnalyticsMetric.store_id == self.store_id,
+                    ExternalAnalyticsMetric.provider == "posthog",
+                    ExternalAnalyticsMetric.report_date >= start_date,
+                    ExternalAnalyticsMetric.report_date <= end_date,
+                )
+            ).scalars().all()
+            if ext_records:
+                return self._compute_external_funnel("posthog", start_date, end_date, ext_records)
 
         if not raw_events:
             return FunnelAnalyticsResponse(
@@ -447,6 +582,155 @@ class AnalyticsEngine:
             stages=stages,
             device_breakdown=sorted(device_breakdown, key=lambda x: x.views, reverse=True),
             source_breakdown=sorted(source_breakdown, key=lambda x: x.views, reverse=True),
+        )
+
+    def _compute_external_funnel(
+        self,
+        provider: str,
+        start_date: date,
+        end_date: date,
+        records: List[ExternalAnalyticsMetric],
+    ) -> FunnelAnalyticsResponse:
+        """Calculate funnel progression and segmentations from external provider metrics.
+
+        Preserves missing/untracked stages as unavailable (available=False) rather than
+        fabricating zeros, while keeping Shopify authoritative for actual order counts.
+        """
+        overall = [r for r in records if r.dimension_type == "overall"]
+        pv_vals = [r.product_views for r in overall if r.product_views is not None]
+        pg_vals = [r.page_views for r in overall if r.page_views is not None]
+        atc_vals = [r.add_to_carts for r in overall if r.add_to_carts is not None]
+        chk_vals = [r.checkouts for r in overall if r.checkouts is not None]
+        sess_vals = [r.sessions for r in overall if r.sessions is not None]
+
+        views_avail = bool(pv_vals or pg_vals)
+        atcs_avail = bool(atc_vals)
+        chk_avail = bool(chk_vals)
+        sessions_avail = bool(sess_vals)
+
+        v_count = sum(pv_vals) if pv_vals else (sum(pg_vals) if pg_vals else 0)
+        a_count = sum(atc_vals) if atc_vals else 0
+        c_count = sum(chk_vals) if chk_vals else 0
+
+        # Shopify remains authoritative for actual completed orders
+        start_dt = datetime.combine(start_date, datetime.min.time(), tzinfo=timezone.utc)
+        end_dt = datetime.combine(end_date, datetime.max.time(), tzinfo=timezone.utc)
+        p_count = (
+            self.db.execute(
+                select(func.count(Order.id)).where(
+                    Order.store_id == self.store_id,
+                    Order.order_date >= start_dt,
+                    Order.order_date <= end_dt,
+                )
+            ).scalar()
+            or 0
+        )
+
+        atc_rate = (
+            Decimal(str(round((a_count / v_count * 100), 2)))
+            if (views_avail and atcs_avail and v_count > 0)
+            else None
+        )
+        chk_rate = (
+            Decimal(str(round((c_count / a_count * 100), 2)))
+            if (atcs_avail and chk_avail and a_count > 0)
+            else None
+        )
+        pur_rate = (
+            Decimal(str(round((p_count / c_count * 100), 2)))
+            if (chk_avail and c_count > 0)
+            else None
+        )
+
+        stages = [
+            FunnelStageMetric(
+                stage="Product Views",
+                count=v_count,
+                conversion_rate=Decimal("100.00") if views_avail else None,
+                dropoff_rate=Decimal(str(round(100.0 - float(atc_rate), 2))) if atc_rate is not None else None,
+                data_source=provider,
+                available=views_avail,
+            ),
+            FunnelStageMetric(
+                stage="Add to Cart",
+                count=a_count,
+                conversion_rate=atc_rate,
+                dropoff_rate=Decimal(str(round(100.0 - float(chk_rate), 2))) if chk_rate is not None else None,
+                data_source=provider,
+                available=atcs_avail,
+            ),
+            FunnelStageMetric(
+                stage="Checkout Started",
+                count=c_count,
+                conversion_rate=chk_rate,
+                dropoff_rate=Decimal(str(round(100.0 - float(pur_rate), 2))) if pur_rate is not None else None,
+                data_source=provider,
+                available=chk_avail,
+            ),
+            FunnelStageMetric(
+                stage="Purchases Completed",
+                count=p_count,
+                conversion_rate=pur_rate,
+                dropoff_rate=Decimal("0.00"),
+                data_source="shopify",
+                available=True,
+            ),
+        ]
+
+        def _aggregate_segment(dim_type: str) -> List[SegmentBreakdown]:
+            seg_map: Dict[str, Dict[str, int]] = {}
+            for r in records:
+                if r.dimension_type == dim_type and r.dimension_value:
+                    key = r.dimension_value
+                    if key not in seg_map:
+                        seg_map[key] = {"views": 0, "atcs": 0, "purs": 0}
+                    seg_map[key]["views"] += (r.product_views or r.page_views or r.sessions or 0)
+                    seg_map[key]["atcs"] += (r.add_to_carts or 0)
+                    seg_map[key]["purs"] += (r.purchases or 0)
+
+            out: List[SegmentBreakdown] = []
+            for seg_val, vals in seg_map.items():
+                d_v, d_a, d_p = vals["views"], vals["atcs"], vals["purs"]
+                out.append(
+                    SegmentBreakdown(
+                        segment_value=seg_val.capitalize() if dim_type == "device" else seg_val,
+                        views=d_v,
+                        add_to_carts=d_a,
+                        add_to_cart_rate=Decimal(str(round((d_a / d_v * 100), 2))) if d_v > 0 else Decimal("0.00"),
+                        purchases=d_p,
+                        conversion_rate=Decimal(str(round((d_p / d_v * 100), 2))) if d_v > 0 else Decimal("0.00"),
+                        revenue=Decimal("0.00"),
+                    )
+                )
+            return sorted(out, key=lambda x: x.views, reverse=True)
+
+        missing_metrics = []
+        if not sessions_avail:
+            missing_metrics.append("sessions")
+        if not views_avail:
+            missing_metrics.append("product_views")
+        if not atcs_avail:
+            missing_metrics.append("add_to_carts")
+        if not chk_avail:
+            missing_metrics.append("checkouts")
+
+        return FunnelAnalyticsResponse(
+            period_start=start_date,
+            period_end=end_date,
+            data_source=provider,
+            stages=stages,
+            device_breakdown=_aggregate_segment("device"),
+            source_breakdown=_aggregate_segment("source"),
+            data_coverage=DataCoverage(
+                analytics_source=provider,
+                commerce_source="shopify",
+                available_sources=self._get_available_sources(start_date, end_date),
+                sessions_available=sessions_avail,
+                product_views_available=views_avail,
+                add_to_carts_available=atcs_avail,
+                checkouts_available=chk_avail,
+                missing_metrics=missing_metrics,
+            ),
         )
 
     def compute_product_metrics_table(

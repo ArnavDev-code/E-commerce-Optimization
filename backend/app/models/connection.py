@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import (
     DateTime,
     ForeignKey,
+    JSON,
     String,
     Text,
     UniqueConstraint,
@@ -40,9 +41,11 @@ class DataSourceConnection(Base):
     provider_account_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
     provider_property_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
     provider_property_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    provider_endpoint: Mapped[str | None] = mapped_column(String(500), nullable=True)
     auth_type: Mapped[str] = mapped_column(
-        String(50), default="oauth", nullable=False, comment="oauth|service_account|api_key"
+        String(50), default="oauth", nullable=False, comment="oauth|service_account|api_key|access_token"
     )
+    config_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     encrypted_access_token: Mapped[str | None] = mapped_column(Text, nullable=True)
     encrypted_refresh_token: Mapped[str | None] = mapped_column(Text, nullable=True)
     token_expiry: Mapped[datetime | None] = mapped_column(

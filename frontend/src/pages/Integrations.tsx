@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { api } from '../api/client';
 import { ConnectedStore, GA4ConnectionStatus, GA4PropertiesResponse, GA4AccountSummary } from '../types';
+import { PostHogIntegrationCard } from '../components/integrations/PostHogIntegrationCard';
 import {
   Plug,
   Store,
@@ -742,6 +743,9 @@ export const Integrations: React.FC = () => {
 
       {/* ── GA4 Integration Card ─────────────────────────────────────────── */}
       <GA4IntegrationCard />
+
+      {/* ── PostHog Integration Card ─────────────────────────────────────── */}
+      <PostHogIntegrationCard />
 
       {/* ── Web Pixels (Planned) ─────────────────────────────────────────── */}
       <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-3 opacity-80">

@@ -5,7 +5,7 @@ from app.models.store import ConnectedStore
 from app.models.product import Product, ProductVariant, InventorySnapshot
 from app.models.order import Order, OrderItem
 from app.models.event import StorefrontEvent
-from app.models.analytics import GA4Metric, FunnelMetric
+from app.models.analytics import GA4Metric, FunnelMetric, ExternalAnalyticsMetric
 from app.models.leak import DetectedLeak, AIDiagnosis, Recommendation
 from app.models.experiment import Experiment, ExperimentResult
 from app.models.sync import SyncLog
@@ -23,6 +23,7 @@ __all__ = [
     "StorefrontEvent",
     "GA4Metric",
     "FunnelMetric",
+    "ExternalAnalyticsMetric",
     "DetectedLeak",
     "AIDiagnosis",
     "Recommendation",

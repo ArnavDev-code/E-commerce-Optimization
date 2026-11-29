@@ -18,7 +18,7 @@ router = APIRouter(prefix="/analytics", tags=["Analytics"])
 @router.get("/overview", response_model=AnalyticsOverviewResponse)
 def get_analytics_overview(
     days: Annotated[int, Query(ge=7, le=90, description="Reporting period in days")] = 30,
-    data_source: Annotated[Optional[str], Query(description="pixel|ga4|auto")] = None,
+    data_source: Annotated[Optional[str], Query(description="pixel|ga4|posthog|shopify|auto")] = None,
     store: ConnectedStore = Depends(get_current_store),
     db: Session = Depends(get_db),
 ) -> AnalyticsOverviewResponse:
@@ -36,7 +36,7 @@ def get_analytics_overview(
 @router.get("/funnel", response_model=FunnelAnalyticsResponse)
 def get_funnel_analytics(
     days: Annotated[int, Query(ge=7, le=90, description="Reporting period in days")] = 30,
-    data_source: Annotated[Optional[str], Query(description="pixel|ga4|auto")] = None,
+    data_source: Annotated[Optional[str], Query(description="pixel|ga4|posthog|shopify|auto")] = None,
     store: ConnectedStore = Depends(get_current_store),
     db: Session = Depends(get_db),
 ) -> FunnelAnalyticsResponse:

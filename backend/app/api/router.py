@@ -9,6 +9,7 @@ from app.api.leaks import router as leaks_router
 from app.api.recommendations import router as recommendations_router
 from app.api.shopify import router as shopify_router
 from app.api.ga4 import router as ga4_router
+from app.api.posthog import router as posthog_router
 
 api_router = APIRouter(prefix="/api")
 
@@ -20,6 +21,7 @@ api_router.include_router(leaks_router)
 api_router.include_router(recommendations_router)
 api_router.include_router(shopify_router)
 api_router.include_router(ga4_router)
+api_router.include_router(posthog_router)
 
 
 @api_router.get("/health", tags=["System"])

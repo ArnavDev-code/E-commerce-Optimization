@@ -30,6 +30,9 @@ class GA4Connector(BaseConnector):
     """Production GA4 connector handling OAuth token management and Data API ingestion."""
 
     provider_name: str = "ga4"
+    display_name: str = "Google Analytics 4"
+    supported_auth_types = ("oauth",)
+    requires_endpoint: bool = False
 
     def __init__(
         self,

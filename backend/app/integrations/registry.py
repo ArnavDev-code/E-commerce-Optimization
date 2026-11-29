@@ -30,3 +30,25 @@ class ConnectorRegistry:
     def list_providers(cls) -> list[str]:
         """List all registered provider keys."""
         return list(cls._registry.keys())
+
+    @classmethod
+    def get_provider_metadata(cls, provider: str) -> Optional[Dict[str, object]]:
+        """Return capability metadata for a registered connector."""
+        connector_cls = cls.get(provider)
+        if not connector_cls:
+            return None
+        return {
+            "provider": provider.lower(),
+            "display_name": getattr(connector_cls, "display_name", "") or provider.upper(),
+            "supported_auth_types": list(getattr(connector_cls, "supported_auth_types", ("oauth",))),
+            "requires_endpoint": bool(getattr(connector_cls, "requires_endpoint", False)),
+        }
+
+    @classmethod
+    def list_provider_metadata(cls) -> list[Dict[str, object]]:
+        """List capability metadata for all registered providers."""
+        return [
+            meta
+            for provider in cls._registry
+            if (meta := cls.get_provider_metadata(provider)) is not None
+        ]

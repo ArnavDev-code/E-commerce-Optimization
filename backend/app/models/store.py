@@ -16,7 +16,7 @@ if TYPE_CHECKING:
     from app.models.product import Product
     from app.models.order import Order
     from app.models.event import StorefrontEvent
-    from app.models.analytics import FunnelMetric, GA4Metric
+    from app.models.analytics import FunnelMetric, GA4Metric, ExternalAnalyticsMetric
     from app.models.leak import DetectedLeak, Recommendation
     from app.models.experiment import Experiment
     from app.models.sync import SyncLog
@@ -89,4 +89,7 @@ class ConnectedStore(Base):
     )
     data_source_connections: Mapped[List[DataSourceConnection]] = relationship(
         "DataSourceConnection", back_populates="store", cascade="all, delete-orphan"
+    )
+    external_analytics_metrics: Mapped[List[ExternalAnalyticsMetric]] = relationship(
+        "ExternalAnalyticsMetric", back_populates="store", cascade="all, delete-orphan"
     )

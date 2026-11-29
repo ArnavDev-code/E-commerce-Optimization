@@ -72,12 +72,25 @@ class BulkCostUploadRequest(BaseModel):
 
 # ── Analytics Schemas ─────────────────────────────────────────────────────────
 
+class DataCoverage(BaseModel):
+    """Explicit source attribution and metric availability metadata."""
+    analytics_source: str = "pixel"
+    commerce_source: str = "shopify"
+    available_sources: List[str] = []
+    sessions_available: bool = False
+    product_views_available: bool = False
+    add_to_carts_available: bool = False
+    checkouts_available: bool = False
+    missing_metrics: List[str] = []
+
+
 class FunnelStageMetric(BaseModel):
     stage: str
     count: int
     conversion_rate: Optional[Decimal] = None  # Progression rate from prior stage
     dropoff_rate: Optional[Decimal] = None
     data_source: str = "pixel"
+    available: bool = True
 
 
 class SegmentBreakdown(BaseModel):
@@ -97,6 +110,7 @@ class FunnelAnalyticsResponse(BaseModel):
     stages: List[FunnelStageMetric]
     device_breakdown: List[SegmentBreakdown]
     source_breakdown: List[SegmentBreakdown]
+    data_coverage: Optional[DataCoverage] = None
 
 
 class AnalyticsOverviewResponse(BaseModel):
@@ -113,6 +127,7 @@ class AnalyticsOverviewResponse(BaseModel):
     gross_profit_per_visitor: Optional[Decimal] = None
     detected_leaks_count: int
     data_source: str = "pixel"
+    data_coverage: Optional[DataCoverage] = None
 
 
 # ── Leak Schemas ──────────────────────────────────────────────────────────────

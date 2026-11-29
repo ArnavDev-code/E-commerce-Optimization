@@ -12,8 +12,10 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    JSON,
     Numeric,
     String,
+    UniqueConstraint,
     Uuid,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -120,4 +122,78 @@ class FunnelMetric(Base):
 
     __table_args__ = (
         Index("ix_funnel_metrics_store_prod_dates", "store_id", "product_id", "period_start", "period_end"),
+    )
+
+
+class ExternalAnalyticsMetric(Base):
+    """Provider-agnostic daily behavioral & traffic metrics (e.g. PostHog, Mixpanel).
+
+    Nullable metric columns preserve missing/untracked events as unavailable (None)
+    rather than fabricating zeros. Commerce revenue/orders remain authoritative in Shopify.
+    """
+
+    __tablename__ = "external_analytics_metrics"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, primary_key=True, default=uuid.uuid4
+    )
+    store_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("connected_stores.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    connection_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("data_source_connections.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    provider: Mapped[str] = mapped_column(
+        String(50), nullable=False, index=True, comment="posthog|mixpanel|etc"
+    )
+    provider_property_id: Mapped[str] = mapped_column(
+        String(255), default="", server_default="", nullable=False
+    )
+    product_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("products.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    mapping_level: Mapped[str] = mapped_column(
+        String(30),
+        default="store_only",
+        server_default="store_only",
+        nullable=False,
+        comment="store_only|product_mapped|unmapped_product",
+    )
+    report_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    dimension_type: Mapped[str] = mapped_column(
+        String(50), nullable=False, comment="overall|device|source|product"
+    )
+    dimension_value: Mapped[str] = mapped_column(
+        String(255), default="", server_default="", nullable=False
+    )
+
+    sessions: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    users: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    page_views: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    product_views: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    add_to_carts: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    checkouts: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    purchases: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    raw_event_counts: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+
+    # Relationships
+    store: Mapped[ConnectedStore] = relationship("ConnectedStore", back_populates="external_analytics_metrics")
+
+    __table_args__ = (
+        UniqueConstraint(
+            "store_id",
+            "provider",
+            "provider_property_id",
+            "report_date",
+            "dimension_type",
+            "dimension_value",
+            name="uq_ext_analytics_identity",
+        ),
+        Index(
+            "ix_ext_analytics_store_prov_dim_date",
+            "store_id",
+            "provider",
+            "dimension_type",
+            "report_date",
+        ),
     )

@@ -250,3 +250,36 @@ export interface GA4SyncResponse {
   message: string;
   error?: string | null;
 }
+
+export interface PostHogProjectSummary {
+  project_id: string;
+  name: string;
+  uuid?: string | null;
+  organization_name?: string | null;
+}
+
+export interface PostHogProjectsResponse {
+  projects: PostHogProjectSummary[];
+  total_projects: number;
+}
+
+export interface PostHogConnectionStatus {
+  is_connected: boolean;
+  connection_status: 'connected' | 'disconnected' | 'error' | 'expired' | string;
+  auth_type: string;
+  provider_endpoint?: string | null;
+  provider_property_id?: string | null;
+  provider_property_name?: string | null;
+  last_validated_at?: string | null;
+  last_sync_at?: string | null;
+  last_sync_error?: string | null;
+  event_mapping?: Record<string, string> | null;
+}
+
+export interface PostHogSyncResponse {
+  success: boolean;
+  records_synced: number;
+  events_processed: number;
+  message: string;
+  error?: string | null;
+}

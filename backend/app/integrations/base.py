@@ -35,6 +35,13 @@ class BaseConnector(ABC):
     """Abstract interface that all data source connectors must implement."""
 
     provider_name: str
+    display_name: str = ""
+    supported_auth_types: Tuple[str, ...] = ("oauth",)
+    requires_endpoint: bool = False
+
+    def validate_credentials(self, credentials: Optional[Dict[str, Any]] = None) -> bool:
+        """Validate provided or stored credentials against the external provider."""
+        return self.test_connection()
 
     @abstractmethod
     def test_connection(self) -> bool:
