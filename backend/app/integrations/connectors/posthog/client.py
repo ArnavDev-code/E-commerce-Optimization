@@ -7,7 +7,7 @@ import logging
 import socket
 import time
 from typing import Any, Dict, List, Optional
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse, urlunsplit
 
 import httpx
 
@@ -273,36 +273,63 @@ class PostHogClient:
 
     def list_projects(self) -> List[Dict[str, Any]]:
         """Discover accessible PostHog projects (requires project:read)."""
-        data = self._request("GET", "/api/projects/")
-        results = data.get("results", [])
-        if not isinstance(results, list):
-            raise PostHogClientError(
-                "Unexpected PostHog projects response: 'results' must be a list."
-            )
+        endpoint = urlparse(self.endpoint)
+        next_path: Optional[str] = "/api/projects/"
         projects: List[Dict[str, Any]] = []
-        for item in results:
-            if not isinstance(item, dict):
+        seen_pages = set()
+
+        for _ in range(1000):
+            if not next_path or next_path in seen_pages:
+                if next_path:
+                    raise PostHogClientError("PostHog project pagination did not advance.")
+                return projects
+            seen_pages.add(next_path)
+
+            data = self._request("GET", next_path)
+            results = data.get("results", [])
+            if not isinstance(results, list):
                 raise PostHogClientError(
-                    "Unexpected PostHog projects response: each project must be an object."
+                    "Unexpected PostHog projects response: 'results' must be a list."
                 )
-            project_id = item.get("project_id")
-            if project_id is None:
-                project_id = item.get("id")
-            if project_id is None:
+            for item in results:
+                if not isinstance(item, dict):
+                    raise PostHogClientError(
+                        "Unexpected PostHog projects response: each project must be an object."
+                    )
+                project_id = item.get("project_id")
+                if project_id is None:
+                    project_id = item.get("id")
+                if project_id is None:
+                    raise PostHogClientError(
+                        "Unexpected PostHog projects response: project identifier is missing."
+                    )
+                org = item.get("organization")
+                org_name = org.get("name") if isinstance(org, dict) else None
+                projects.append(
+                    {
+                        "project_id": str(project_id),
+                        "name": item.get("name") or f"Project {project_id}",
+                        "uuid": item.get("uuid"),
+                        "organization_name": org_name,
+                    }
+                )
+
+            next_url = data.get("next")
+            if not next_url:
+                return projects
+            resolved_next = urlparse(urljoin(f"{self.endpoint}/", str(next_url)))
+            if (
+                resolved_next.scheme.lower() != endpoint.scheme.lower()
+                or resolved_next.netloc.lower() != endpoint.netloc.lower()
+            ):
                 raise PostHogClientError(
-                    "Unexpected PostHog projects response: project identifier is missing."
+                    "PostHog project pagination returned an unexpected endpoint."
                 )
-            org = item.get("organization")
-            org_name = org.get("name") if isinstance(org, dict) else None
-            projects.append(
-                {
-                    "project_id": str(project_id),
-                    "name": item.get("name") or f"Project {project_id}",
-                    "uuid": item.get("uuid"),
-                    "organization_name": org_name,
-                }
+            next_path = urlunsplit(
+                ("", "", resolved_next.path, resolved_next.query, "")
             )
-        return projects
+
+        raise PostHogClientError("PostHog project pagination exceeded 1,000 pages.")
 
     def run_hogql_query(self, project_id: str, query: str) -> Dict[str, Any]:
         """Execute a server-generated HogQL query via PostHog Query API (requires query:read)."""

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 import uuid
 from typing import Annotated
 
@@ -31,6 +32,12 @@ router = APIRouter(prefix="/auth", tags=["Authentication"])
 
 security_bearer = HTTPBearer(auto_error=False)
 settings = get_settings()
+
+
+# Failed sign-ins per email. In memory: each API process counts separately.
+MAX_FAILED_LOGINS = 5
+LOGIN_WINDOW_SECONDS = 15 * 60
+_failed_logins: dict[str, list[float]] = {}
 
 
 def get_current_merchant(
@@ -79,13 +86,22 @@ def get_current_store(
     merchant: Annotated[Merchant, Depends(get_current_merchant)],
     db: Session = Depends(get_db),
 ) -> ConnectedStore:
-    """Dependency ensuring store isolation: returns the active store for the current merchant."""
+    """Dependency ensuring store isolation: returns the active store for the current merchant.
+
+    Orders real OAuth-connected stores ahead of registration placeholders so connecting
+    a live Shopify store never triggers MultipleResultsFound or selects an empty placeholder.
+    """
     store = db.execute(
-        select(ConnectedStore).where(
+        select(ConnectedStore)
+        .where(
             ConnectedStore.merchant_id == merchant.id,
             ConnectedStore.is_active == True,
         )
-    ).scalar_one_or_none()
+        .order_by(
+            ConnectedStore.access_token_encrypted.is_not(None).desc(),
+            ConnectedStore.installed_at.desc(),
+        )
+    ).scalars().first()
 
     if store is None:
         raise HTTPException(
@@ -117,8 +133,9 @@ def register(payload: MerchantRegister, db: Session = Depends(get_db)) -> TokenR
     db.add(merchant)
     db.flush()
 
-    # Create associated default store placeholder
-    store_domain = f"{merchant.email.split('@')[0]}.myshopify.com"
+    # Placeholder until Shopify is connected, so analytics can be linked first.
+    # ".invalid" is reserved, so it can never collide with a real shop.
+    store_domain = f"unconnected-{merchant.id.hex}.invalid"
     store = ConnectedStore(
         merchant_id=merchant.id,
         platform="shopify",
@@ -140,17 +157,28 @@ def register(payload: MerchantRegister, db: Session = Depends(get_db)) -> TokenR
 @router.post("/login", response_model=TokenResponse)
 def login(payload: MerchantLogin, db: Session = Depends(get_db)) -> TokenResponse:
     """Authenticate merchant with email and password."""
+    key = payload.email.lower()
+    cutoff = time.monotonic() - LOGIN_WINDOW_SECONDS
+    failures = [moment for moment in _failed_logins.get(key, []) if moment > cutoff]
+    if len(failures) >= MAX_FAILED_LOGINS:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many failed sign-ins. Try again in 15 minutes.",
+        )
+
     merchant = db.execute(
         select(Merchant).where(Merchant.email == payload.email)
     ).scalar_one_or_none()
 
     if not merchant or not verify_password(payload.password, merchant.password_hash):
+        _failed_logins[key] = failures + [time.monotonic()]
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect email or password",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
+    _failed_logins.pop(key, None)
     token = create_access_token({"sub": str(merchant.id), "email": merchant.email})
     return TokenResponse(
         access_token=token,

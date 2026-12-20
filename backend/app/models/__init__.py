@@ -11,6 +11,7 @@ from app.models.experiment import Experiment, ExperimentResult
 from app.models.sync import SyncLog
 from app.models.webhook import WebhookDelivery
 from app.models.connection import DataSourceConnection
+from app.models.ads import AdPerformanceMetric
 
 __all__ = [
     "Merchant",
@@ -32,4 +33,5 @@ __all__ = [
     "SyncLog",
     "WebhookDelivery",
     "DataSourceConnection",
+    "AdPerformanceMetric",
 ]

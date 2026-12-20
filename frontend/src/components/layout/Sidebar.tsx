@@ -16,7 +16,7 @@ import { useAuth } from '../../context/AuthContext';
 const NAV_ITEMS = [
   { label: 'Overview', to: '/', icon: LayoutDashboard },
   { label: 'Products & Costs', to: '/products', icon: Package },
-  { label: 'Revenue Leaks', to: '/leaks', icon: AlertTriangle, badge: '4' },
+  { label: 'Revenue Leaks', to: '/leaks', icon: AlertTriangle },
   { label: 'AI Recommendations', to: '/recommendations', icon: Lightbulb },
   { label: 'CRO Experiments', to: '/experiments', icon: FlaskConical },
   { label: 'Integrations', to: '/integrations', icon: Plug },
@@ -60,11 +60,6 @@ export const Sidebar: React.FC = () => {
               <item.icon className="w-4 h-4 shrink-0" />
               <span>{item.label}</span>
             </div>
-            {item.badge && (
-              <span className="bg-rose-500/20 text-rose-300 border border-rose-500/30 text-[11px] font-bold px-2 py-0.5 rounded-full">
-                {item.badge}
-              </span>
-            )}
           </NavLink>
         ))}
       </nav>

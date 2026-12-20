@@ -14,10 +14,18 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.engine.cro.evidence_builder import EvidenceBuilder
 from app.llm.base import BaseLLMProvider, RecommendationItem
 from app.llm.provider_factory import get_llm_provider
+from app.llm.providers.fallback import FallbackLLMProvider
+from app.llm.providers.gemini_provider import PROMPT_VERSION
 from app.models.leak import DetectedLeak, Recommendation
+from app.models.merchant import Merchant
 from app.models.product import Product
+from app.models.store import ConnectedStore
+
+
+MAX_AI_LEAKS = 8
 
 
 class RecommendationEngine:
@@ -33,10 +41,19 @@ class RecommendationEngine:
         self.store_id = store_id
         self.provider = provider or get_llm_provider()
 
+    def _has_ai_consent(self) -> bool:
+        row = self.db.execute(
+            select(Merchant.ai_data_consent)
+            .join(ConnectedStore, ConnectedStore.merchant_id == Merchant.id)
+            .where(ConnectedStore.id == self.store_id)
+        ).scalar_one_or_none()
+        return bool(row)
+
     def generate_recommendations_for_leak(
         self,
         leak_id: uuid.UUID,
         save_to_db: bool = True,
+        force_refresh: bool = False,
     ) -> List[Recommendation]:
         """Generate and score recommendations for a single detected leak."""
         stmt = (
@@ -50,8 +67,27 @@ class RecommendationEngine:
         if not leak:
             raise ValueError(f"Leak {leak_id} not found for store {self.store_id}")
 
+        evidence_pkg = EvidenceBuilder(self.db, self.store_id).build_for_leak(leak)
+        effective_provider = self.provider
+        if effective_provider.provider_name == "gemini" and not self._has_ai_consent():
+            effective_provider = FallbackLLMProvider()
+        model_name = getattr(effective_provider, "model", effective_provider.provider_name)
+
+        if not force_refresh:
+            cached = self.db.execute(
+                select(Recommendation).where(
+                    Recommendation.store_id == self.store_id,
+                    Recommendation.leak_id == leak.id,
+                    Recommendation.evidence_hash == evidence_pkg.evidence_hash,
+                    Recommendation.prompt_version == PROMPT_VERSION,
+                    Recommendation.model_name == model_name,
+                )
+            ).scalars().all()
+            if cached:
+                return list(cached)
+
         product: Optional[Product] = None
-        total_inventory = 0
+        total_inventory: Optional[int] = None
         margin_pct: Optional[float] = None
         unit_margin: Optional[float] = None
 
@@ -81,15 +117,24 @@ class RecommendationEngine:
             "sample_size": leak.sample_size,
             "severity": leak.severity,
             "evidence_quality": leak.evidence_quality,
+            "affected_scope": (
+                "product"
+                if product
+                else "ads"
+                if "ads" in leak.leak_type
+                else "store"
+            ),
+            "reason": leak.reason,
             "product_title": product.title if product else "Storefront Funnel",
             "price": float(product.price) if product and product.price else None,
             "unit_cost": float(product.unit_cost) if product and product.unit_cost else None,
             "margin_pct": margin_pct,
             "inventory_quantity": total_inventory,
+            "evidence_package": evidence_pkg.model_dump(),
         }
 
-        # Generate recommendation candidates via LLM provider or fallback
-        candidates: List[RecommendationItem] = self.provider.generate_recommendations(context)
+        # Generate recommendation candidates via effective LLM provider or fallback
+        candidates: List[RecommendationItem] = effective_provider.generate_recommendations(context)
 
         persisted: List[Recommendation] = []
         for cand in candidates:
@@ -100,13 +145,26 @@ class RecommendationEngine:
                 margin_pct=margin_pct,
                 inventory=total_inventory,
             )
-
-            # 2. Defensible Profit Impact calculation (or None if COGS missing)
-            impact_estimate = self._calculate_profit_impact(
-                leak=leak,
-                price=float(product.price) if product and product.price else None,
-                unit_cost=float(product.unit_cost) if product and product.unit_cost else None,
+            confidence_score = score_data["confidence_score"]
+            cand.confidence_level = (
+                "high" if confidence_score >= 80 else "medium" if confidence_score >= 60 else "low"
             )
+            evidence_by_id = {item.evidence_id: item for item in evidence_pkg.items}
+            valid_refs = [
+                ref for ref in cand.evidence_refs if ref in evidence_by_id
+            ]
+            if not valid_refs and "EV-LEAK-001" in evidence_by_id:
+                valid_refs = ["EV-LEAK-001"]
+            cand.evidence_refs = valid_refs
+            cand.verified_observations = [
+                (
+                    f"{evidence_by_id[ref].metric_name}: "
+                    f"{evidence_by_id[ref].observed_value}; "
+                    f"baseline {evidence_by_id[ref].baseline_value or 'unavailable'} "
+                    f"(source: {evidence_by_id[ref].source_provider}; evidence: {ref})"
+                )
+                for ref in valid_refs
+            ]
 
             # 3. Check for existing recommendation to avoid duplicate clutter
             existing_stmt = (
@@ -119,6 +177,21 @@ class RecommendationEngine:
             )
             existing = self.db.execute(existing_stmt).scalar_one_or_none()
 
+            exp_spec = {
+                "control_experience": cand.control_experience,
+                "treatment_experience": cand.treatment_experience,
+                "implementation_steps": cand.implementation_steps,
+                "secondary_kpis": cand.secondary_kpis,
+                "measurement_guidance": cand.measurement_guidance,
+                "why_it_helps": cand.why_it_helps,
+                "verified_observations": cand.verified_observations,
+                "potential_explanations": cand.potential_explanations,
+                "missing_data": cand.missing_data,
+                "confidence_explanation": cand.confidence_explanation,
+            }
+            ev_refs = cand.evidence_refs
+            cro_cat = cand.cro_category or evidence_pkg.cro_category
+
             if existing:
                 # Update scores and details while preserving merchant status
                 existing.target_stage = cand.target_stage
@@ -129,12 +202,11 @@ class RecommendationEngine:
                     "baseline": float(leak.baseline_value),
                     "sample_size": leak.sample_size,
                     "evidence_quality": leak.evidence_quality,
+                    "evidence_items": [i.model_dump() for i in evidence_pkg.items],
                 }
                 existing.suggested_action = cand.suggested_action
                 existing.business_reason = cand.business_reason
-                existing.potential_impact_estimate = (
-                    Decimal(str(impact_estimate)) if impact_estimate is not None else None
-                )
+                existing.potential_impact_estimate = None
                 existing.implementation_effort = cand.implementation_effort
                 existing.confidence_level = cand.confidence_level
                 existing.priority_score = Decimal(str(score_data["composite_score"]))
@@ -142,6 +214,12 @@ class RecommendationEngine:
                 existing.risks_or_prerequisites = cand.risks_or_prerequisites
                 existing.priority = score_data["priority_tier"]
                 existing.metric_to_monitor = cand.metric_to_monitor
+                existing.cro_category = cro_cat
+                existing.evidence_hash = evidence_pkg.evidence_hash
+                existing.model_name = model_name
+                existing.prompt_version = PROMPT_VERSION
+                existing.experiment_spec = exp_spec
+                existing.evidence_refs = ev_refs
                 persisted.append(existing)
             else:
                 new_rec = Recommendation(
@@ -157,12 +235,11 @@ class RecommendationEngine:
                         "baseline": float(leak.baseline_value),
                         "sample_size": leak.sample_size,
                         "evidence_quality": leak.evidence_quality,
+                        "evidence_items": [i.model_dump() for i in evidence_pkg.items],
                     },
                     suggested_action=cand.suggested_action,
                     business_reason=cand.business_reason,
-                    potential_impact_estimate=(
-                        Decimal(str(impact_estimate)) if impact_estimate is not None else None
-                    ),
+                    potential_impact_estimate=None,
                     implementation_effort=cand.implementation_effort,
                     confidence_level=cand.confidence_level,
                     priority_score=Decimal(str(score_data["composite_score"])),
@@ -170,6 +247,12 @@ class RecommendationEngine:
                     risks_or_prerequisites=cand.risks_or_prerequisites,
                     priority=score_data["priority_tier"],
                     metric_to_monitor=cand.metric_to_monitor,
+                    cro_category=cro_cat,
+                    evidence_hash=evidence_pkg.evidence_hash,
+                    model_name=model_name,
+                    prompt_version=PROMPT_VERSION,
+                    experiment_spec=exp_spec,
+                    evidence_refs=ev_refs,
                     status="new",
                 )
                 if save_to_db:
@@ -177,6 +260,17 @@ class RecommendationEngine:
                 persisted.append(new_rec)
 
         if save_to_db and persisted:
+            # Retire untouched suggestions that this newer evaluation replaced.
+            titles = [rec.title for rec in persisted]
+            for stale in self.db.execute(
+                select(Recommendation).where(
+                    Recommendation.store_id == self.store_id,
+                    Recommendation.leak_id == leak.id,
+                    Recommendation.status == "new",
+                    Recommendation.title.not_in(titles),
+                )
+            ).scalars():
+                stale.status = "archived"
             self.db.commit()
             for r in persisted:
                 self.db.refresh(r)
@@ -186,6 +280,7 @@ class RecommendationEngine:
     def generate_all_recommendations(
         self,
         save_to_db: bool = True,
+        force_refresh: bool = False,
     ) -> List[Recommendation]:
         """Run recommendation engine across all active leaks in the store."""
         stmt = (
@@ -195,11 +290,25 @@ class RecommendationEngine:
                 DetectedLeak.status.in_(["new", "reviewed"]),
             )
         )
-        leaks = self.db.execute(stmt).scalars().all()
+        rank = {"critical": 0, "high": 1, "medium": 2, "low": 3}
+        leaks = sorted(
+            self.db.execute(stmt).scalars().all(),
+            key=lambda leak: (rank.get(leak.severity, 4), -leak.sample_size),
+        )
         all_recs: List[Recommendation] = []
-        for leak in leaks:
-            recs = self.generate_recommendations_for_leak(leak.id, save_to_db=save_to_db)
-            all_recs.extend(recs)
+        provider = self.provider
+        try:
+            for index, leak in enumerate(leaks):
+                # Each AI call takes seconds; keep the request short for large stores.
+                if index >= MAX_AI_LEAKS:
+                    self.provider = FallbackLLMProvider()
+                all_recs.extend(self.generate_recommendations_for_leak(
+                    leak.id,
+                    save_to_db=save_to_db,
+                    force_refresh=force_refresh,
+                ))
+        finally:
+            self.provider = provider
         return all_recs
 
     def _calculate_priority_score(
@@ -207,7 +316,7 @@ class RecommendationEngine:
         leak: DetectedLeak,
         candidate: RecommendationItem,
         margin_pct: Optional[float],
-        inventory: int,
+        inventory: Optional[int],
     ) -> Dict[str, Any]:
         """Compute transparent 4-factor priority score (0-100 scale).
 
@@ -254,7 +363,9 @@ class RecommendationEngine:
             margin_score = 50.0  # Neutral when COGS is missing
 
         # Stock availability penalty
-        if inventory > 50:
+        if inventory is None:
+            stock_score = 50.0
+        elif inventory > 50:
             stock_score = 100.0
         elif inventory >= 20:
             stock_score = 85.0
@@ -303,34 +414,3 @@ class RecommendationEngine:
             "cogs_provided": margin_pct is not None,
             "inventory_units": inventory,
         }
-
-    def _calculate_profit_impact(
-        self,
-        leak: DetectedLeak,
-        price: Optional[float],
-        unit_cost: Optional[float],
-    ) -> Optional[float]:
-        """Compute conservative profit recovery estimate or None if COGS missing.
-
-        Formula:
-        Lost conversions = (baseline - observed)/100 * sample_size
-        Recoverable conversions = lost_conversions * 20% (conservative recovery rate)
-        Profit impact = recoverable_conversions * (price - unit_cost)
-        """
-        if price is None or unit_cost is None or price <= unit_cost:
-            return None
-
-        unit_margin = price - unit_cost
-        obs = float(leak.observed_value)
-        base = float(leak.baseline_value)
-        gap = max(0.0, base - obs)
-
-        # Rate of dropoff converted to orders
-        lost_events = (gap / 100.0) * leak.sample_size
-        if lost_events <= 0:
-            return None
-
-        # Conservative 20% recovery target
-        conservative_recovered_orders = max(1.0, lost_events * 0.20)
-        potential_profit = round(conservative_recovered_orders * unit_margin, 2)
-        return potential_profit

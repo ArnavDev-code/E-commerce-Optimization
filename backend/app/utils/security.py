@@ -119,15 +119,21 @@ def decode_access_token(token: str) -> dict[str, Any]:
 # ── Shopify Security & Encryption ──────────────────────────────────────────────
 
 def _get_fernet_key() -> bytes:
-    """Retrieve or deterministically derive a 32-byte urlsafe Fernet key."""
+    """Return the configured Fernet key, or derive a development-only fallback."""
     key_candidate = settings.ENCRYPTION_KEY.strip() if settings.ENCRYPTION_KEY else ""
     if key_candidate:
         try:
-            decoded = base64.urlsafe_b64decode(key_candidate)
-            if len(decoded) == 32:
-                return key_candidate.encode("ascii")
-        except Exception:
-            pass
+            encoded_key = key_candidate.encode("ascii")
+            from cryptography.fernet import Fernet
+
+            Fernet(encoded_key)
+            return encoded_key
+        except (UnicodeEncodeError, ValueError) as exc:
+            raise ValueError(
+                "ENCRYPTION_KEY must be a valid URL-safe base64 Fernet key."
+            ) from exc
+    if settings.APP_ENV.strip().lower() == "production":
+        raise ValueError("ENCRYPTION_KEY is required in production.")
     # Deterministically derive 32-byte key from SECRET_KEY
     derived = hashlib.sha256(settings.SECRET_KEY.encode("utf-8")).digest()
     return base64.urlsafe_b64encode(derived)
@@ -207,6 +213,27 @@ def verify_ga4_oauth_state(state_token: str) -> uuid.UUID:
     payload = decode_access_token(state_token)
     if payload.get("purpose") != "ga4_oauth":
         raise ValueError("Invalid state token purpose")
+    store_id_str = payload.get("store_id")
+    if not store_id_str:
+        raise ValueError("State token missing store id")
+    return uuid.UUID(store_id_str)
+
+
+def generate_provider_oauth_state(store_id: uuid.UUID, purpose: str) -> str:
+    """Create a signed, short-lived CSRF state JWT for an integration OAuth flow."""
+    data = {
+        "store_id": str(store_id),
+        "nonce": secrets.token_urlsafe(16),
+        "purpose": purpose,
+    }
+    return create_access_token(data, expires_delta=timedelta(minutes=15))
+
+
+def verify_provider_oauth_state(state_token: str, expected_purpose: str) -> uuid.UUID:
+    """Verify integration OAuth state JWT signature, expiration, and purpose."""
+    payload = decode_access_token(state_token)
+    if payload.get("purpose") != expected_purpose:
+        raise ValueError(f"Invalid state token purpose: expected {expected_purpose}")
     store_id_str = payload.get("store_id")
     if not store_id_str:
         raise ValueError("State token missing store id")

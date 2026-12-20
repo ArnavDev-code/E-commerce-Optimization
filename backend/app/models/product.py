@@ -16,6 +16,7 @@ from sqlalchemy import (
     Numeric,
     String,
     Text,
+    UniqueConstraint,
     Uuid,
     func,
 )
@@ -126,7 +127,7 @@ class InventorySnapshot(Base):
     variant_id: Mapped[uuid.UUID] = mapped_column(
         Uuid, ForeignKey("product_variants.id", ondelete="CASCADE"), nullable=False, index=True
     )
-    location_id: Mapped[str | None] = mapped_column(String(100), nullable=True, index=True)
+    location_id: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
     quantity: Mapped[int] = mapped_column(Integer, nullable=False)
     snapshot_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
     synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -134,4 +135,13 @@ class InventorySnapshot(Base):
     # Relationships
     variant: Mapped[ProductVariant] = relationship(
         "ProductVariant", back_populates="inventory_snapshots"
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "variant_id",
+            "location_id",
+            "snapshot_date",
+            name="uq_inventory_snapshot_identity",
+        ),
     )

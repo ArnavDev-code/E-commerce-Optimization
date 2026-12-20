@@ -3,49 +3,73 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from typing import Any, Dict, List, Optional
-from pydantic import BaseModel, Field
+from typing import Any, Dict, List, Literal, Optional
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class ConfirmedObservation(BaseModel):
     """Fact verified directly from store analytics or database records."""
-    metric: str
-    observed_value: str
-    baseline_value: str
-    sample_size: int
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    metric: str = Field(min_length=1, max_length=100)
+    observed_value: str = Field(min_length=1, max_length=500)
+    baseline_value: str = Field(min_length=1, max_length=500)
+    sample_size: int = Field(ge=0)
     context: str = ""
 
 
 class HypothesisExplanation(BaseModel):
     """Potential reason requiring merchant validation; strictly distinguished from facts."""
-    hypothesis: str
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    hypothesis: str = Field(min_length=1, max_length=2000)
     supporting_signals: List[str] = Field(default_factory=list)
-    likelihood: str = Field(default="medium", description="high|medium|low")
+    likelihood: Literal["high", "medium", "low"] = "medium"
 
 
 class DiagnosisOutput(BaseModel):
     """Structured output returned by diagnosis engine / LLM provider."""
-    issue_summary: str
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    issue_summary: str = Field(min_length=1, max_length=4000)
     observations: List[ConfirmedObservation] = Field(default_factory=list)
     hypotheses: List[HypothesisExplanation] = Field(default_factory=list)
     missing_information: List[str] = Field(default_factory=list)
     recommended_investigation: List[str] = Field(default_factory=list)
     recommended_actions: List[str] = Field(default_factory=list)
-    confidence_level: str = Field(default="medium", description="high|medium|low")
+    confidence_level: Literal["high", "medium", "low"] = "medium"
 
 
 class RecommendationItem(BaseModel):
     """Structured CRO recommendation produced by recommendation engine / LLM."""
-    title: str
-    target_stage: str = Field(default="product_page", description="product_page|cart|checkout|post_purchase")
-    expected_direction: str = Field(default="increase", description="increase|decrease")
-    detected_problem: str
-    suggested_action: str
-    business_reason: str
-    implementation_effort: str = Field(default="medium", description="low|medium|high")
-    confidence_level: str = Field(default="medium", description="high|medium|low")
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    title: str = Field(min_length=1, max_length=255)
+    cro_category: Literal[
+        "product_page", "cart", "checkout", "paid_acquisition", "profitability"
+    ] = "product_page"
+    target_stage: Literal[
+        "product_page", "cart", "checkout", "post_purchase", "paid_acquisition"
+    ] = "product_page"
+    expected_direction: Literal["increase", "decrease"] = "increase"
+    detected_problem: str = Field(min_length=1, max_length=4000)
+    verified_observations: List[str] = Field(default_factory=list)
+    potential_explanations: List[str] = Field(default_factory=list)
+    evidence_refs: List[str] = Field(default_factory=list)
+    suggested_action: str = Field(min_length=1, max_length=4000)
+    business_reason: str = Field(min_length=1, max_length=4000)
+    why_it_helps: str = ""
+    implementation_steps: List[str] = Field(default_factory=list)
+    control_experience: str = ""
+    treatment_experience: str = ""
+    secondary_kpis: List[str] = Field(default_factory=list)
+    measurement_guidance: str = ""
+    implementation_effort: Literal["low", "medium", "high"] = "medium"
+    confidence_level: Literal["high", "medium", "low"] = "medium"
+    confidence_explanation: str = ""
     risks_or_prerequisites: List[str] = Field(default_factory=list)
-    metric_to_monitor: str
+    missing_data: List[str] = Field(default_factory=list)
+    metric_to_monitor: str = Field(min_length=1, max_length=100)
 
 
 class BaseLLMProvider(ABC):

@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     from app.models.order import Order
     from app.models.event import StorefrontEvent
     from app.models.analytics import FunnelMetric, GA4Metric, ExternalAnalyticsMetric
+    from app.models.ads import AdPerformanceMetric
     from app.models.leak import DetectedLeak, Recommendation
     from app.models.experiment import Experiment
     from app.models.sync import SyncLog
@@ -39,6 +40,13 @@ class ConnectedStore(Base):
         String(255), unique=True, nullable=False, index=True
     )
     access_token_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
+    refresh_token_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
+    access_token_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    refresh_token_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     scopes: Mapped[str | None] = mapped_column(String(500), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     sync_status: Mapped[str] = mapped_column(
@@ -48,6 +56,14 @@ class ConnectedStore(Base):
         DateTime(timezone=True), nullable=True
     )
     last_sync_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    last_evaluation_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    last_evaluation_status: Mapped[str | None] = mapped_column(
+        String(40),
+        nullable=True,
+        comment="recommendations_available|no_recommendations|no_leaks|insufficient_data",
+    )
     data_source: Mapped[str] = mapped_column(
         String(50), default="shopify", nullable=False, comment="demo|shopify|manual"
     )
@@ -92,4 +108,7 @@ class ConnectedStore(Base):
     )
     external_analytics_metrics: Mapped[List[ExternalAnalyticsMetric]] = relationship(
         "ExternalAnalyticsMetric", back_populates="store", cascade="all, delete-orphan"
+    )
+    ad_metrics: Mapped[List[AdPerformanceMetric]] = relationship(
+        "AdPerformanceMetric", back_populates="store", cascade="all, delete-orphan"
     )

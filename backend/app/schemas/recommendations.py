@@ -24,6 +24,9 @@ class AIDiagnosisResponse(BaseModel):
     recommended_actions: List[str]
     confidence_level: str
     is_fallback: bool
+    evidence_hash: Optional[str] = None
+    model_name: Optional[str] = None
+    prompt_version: Optional[str] = None
     created_at: datetime
 
 
@@ -54,13 +57,38 @@ class RecommendationResponse(BaseModel):
     metric_to_monitor: str
     status: str
     merchant_notes: Optional[str] = None
+    cro_category: Optional[str] = None
+    evidence_hash: Optional[str] = None
+    model_name: Optional[str] = None
+    prompt_version: Optional[str] = None
+    experiment_spec: Optional[Any] = None
+    evidence_refs: Optional[Any] = None
     created_at: datetime
 
 
 class RecommendationStatusUpdate(BaseModel):
-    status: str = Field(description="new|pending|accepted|approved|rejected|in_progress|completed")
+    status: str = Field(
+        description="new|accepted|rejected|in_progress|implemented|experiment_running|completed|archived"
+    )
     merchant_notes: Optional[str] = None
 
 
 class RecommendationGenerateRequest(BaseModel):
     leak_id: Optional[uuid.UUID] = None
+    force_refresh: bool = False
+    days: int = Field(default=30, ge=7, le=90)
+
+
+class AIConsentResponse(BaseModel):
+    ai_data_consent: bool
+    ai_consent_updated_at: Optional[datetime] = None
+    gemini_enabled: bool = False
+
+
+class AIConsentUpdateRequest(BaseModel):
+    ai_data_consent: bool
+
+
+class RecommendationEvaluationStatusResponse(BaseModel):
+    status: str
+    evaluated_at: Optional[datetime] = None

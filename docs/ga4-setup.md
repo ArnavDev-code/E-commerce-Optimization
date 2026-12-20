@@ -89,10 +89,10 @@ When GA4 is connected and a property is selected:
 |---|---|
 | Sessions, traffic sources, device breakdown | **GA4** (via `GA4Metric` table) |
 | Orders, revenue, AOV | **Shopify** (via `Order` table) — always authoritative |
-| Product views and add-to-cart events | **Shopify Web Pixel** when available, else **GA4** |
+| Product views and add-to-cart events | **GA4** or available Shopify-derived telemetry |
 | COGS and gross margin | **Manual entry** or Shopify cost data |
 
-You can explicitly request a data source on analytics endpoints with `?data_source=ga4` or `?data_source=pixel`.
+Shopify Web Pixel tracking is planned and is not implemented in this phase.
 
 ---
 

@@ -13,6 +13,12 @@ from sqlalchemy.orm import Session
 from app.integrations.base import BaseConnector, SyncResult
 from app.integrations.connectors.ga4.client import GA4Client, GA4ClientError
 from app.integrations.connectors.ga4.normalizer import normalize_ga4_report
+from app.integrations.connectors.ga4.products import (
+    ITEM_DIMENSIONS,
+    ITEM_METRICS,
+    resolve_window,
+    store_item_report,
+)
 from app.integrations.connectors.ga4.oauth import (
     GoogleOAuthError,
     refresh_access_token,
@@ -299,6 +305,22 @@ class GA4Connector(BaseConnector):
                     new_metric = GA4Metric(**item)
                     self.db.add(new_metric)
                 synced_count += 1
+
+            # 4. Per-product report. Store totals still count if it is refused.
+            try:
+                item_report = client.run_report(
+                    property_id=property_id,
+                    date_ranges=date_ranges,
+                    dimensions=ITEM_DIMENSIONS,
+                    metrics=[{"name": name} for name in ITEM_METRICS.values()],
+                )
+            except GA4ClientError as exc:
+                logger.warning("GA4 product report unavailable: %s", exc)
+            else:
+                start, end = resolve_window(
+                    start_date_str, end_date_str, datetime.now(timezone.utc).date())
+                synced_count += store_item_report(
+                    self.db, self.store_id, conn.id, property_id, item_report, start, end)
 
             # Update connection and sync log
             now = datetime.now(timezone.utc)

@@ -42,6 +42,7 @@ class GA4Client:
         method: str,
         url: str,
         json_data: Optional[Dict[str, Any]] = None,
+        params: Optional[Dict[str, Any]] = None,
         max_retries: int = 3,
     ) -> Dict[str, Any]:
         """Execute HTTP request with exponential backoff on 429/5xx errors."""
@@ -55,6 +56,7 @@ class GA4Client:
                         method=method,
                         url=url,
                         headers=self._headers,
+                        params=params,
                         json=json_data,
                     )
 
@@ -94,8 +96,20 @@ class GA4Client:
     def list_account_summaries(self) -> List[Dict[str, Any]]:
         """List all Google Analytics accounts and their child properties accessible to the user."""
         url = f"{ADMIN_API_BASE}/accountSummaries"
-        data = self._request_with_retry("GET", url)
-        return data.get("accountSummaries", [])
+        accounts: List[Dict[str, Any]] = []
+        page_token: Optional[str] = None
+        while True:
+            params: Dict[str, Any] = {"pageSize": 200}
+            if page_token:
+                params["pageToken"] = page_token
+            data = self._request_with_retry("GET", url, params=params)
+            accounts.extend(data.get("accountSummaries", []))
+            next_page_token = data.get("nextPageToken")
+            if not next_page_token:
+                return accounts
+            if next_page_token == page_token:
+                raise GA4ClientError("GA4 account discovery pagination did not advance.")
+            page_token = next_page_token
 
     def run_report(
         self,
@@ -106,7 +120,7 @@ class GA4Client:
         dimension_filter: Optional[Dict[str, Any]] = None,
         limit: int = 10000,
     ) -> Dict[str, Any]:
-        """Execute a GA4 report query via properties.runReport."""
+        """Execute a GA4 report query and collect every page via properties.runReport."""
         # Normalize property_id to digits
         clean_prop_id = property_id.replace("properties/", "").strip()
         url = f"{DATA_API_BASE}/properties/{clean_prop_id}:runReport"
@@ -120,4 +134,31 @@ class GA4Client:
         if dimension_filter:
             payload["dimensionFilter"] = dimension_filter
 
-        return self._request_with_retry("POST", url, json_data=payload)
+        first_page: Optional[Dict[str, Any]] = None
+        rows: List[Dict[str, Any]] = []
+        offset = 0
+        for _ in range(1000):
+            payload["offset"] = str(offset)
+            page = self._request_with_retry("POST", url, json_data=payload)
+            if first_page is None:
+                first_page = page
+            page_rows = page.get("rows", [])
+            rows.extend(page_rows)
+            row_count = page.get("rowCount")
+            if (
+                not page_rows
+                or len(page_rows) < limit
+                or (
+                    row_count is not None
+                    and offset + len(page_rows) >= int(row_count)
+                )
+            ):
+                break
+            offset += len(page_rows)
+        else:
+            raise GA4ClientError("GA4 report pagination exceeded 1,000 pages.")
+
+        assert first_page is not None
+        first_page["rows"] = rows
+        first_page["rowCount"] = str(len(rows))
+        return first_page

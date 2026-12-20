@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { Merchant, AuthResponse } from '../types';
 import { api } from '../api/client';
 
@@ -22,6 +22,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return cached ? JSON.parse(cached) : null;
   });
 
+  const logout = useCallback(() => {
+    setToken(null);
+    setMerchant(null);
+    localStorage.removeItem('funnelleak_token');
+    localStorage.removeItem('funnelleak_merchant');
+  }, []);
+
   useEffect(() => {
     if (token && !merchant) {
       api.get<Merchant>('/auth/me')
@@ -31,7 +38,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         })
         .catch(() => logout());
     }
-  }, [token]);
+  }, [token, merchant, logout]);
 
   const handleAuthSuccess = (data: AuthResponse) => {
     setToken(data.access_token);
@@ -53,13 +60,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const register = async (email: string, password: string, name?: string) => {
     const data = await api.post<AuthResponse>('/auth/register', { email, password, name });
     handleAuthSuccess(data);
-  };
-
-  const logout = () => {
-    setToken(null);
-    setMerchant(null);
-    localStorage.removeItem('funnelleak_token');
-    localStorage.removeItem('funnelleak_merchant');
   };
 
   return (

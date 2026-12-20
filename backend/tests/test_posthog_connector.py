@@ -24,6 +24,7 @@ from app.api.posthog import (
     trigger_posthog_sync,
 )
 from app.engine.analytics_engine import AnalyticsEngine
+from app.integrations.base import SyncResult
 from app.integrations.connectors.posthog.client import (
     PostHogAuthError,
     PostHogClient,
@@ -33,6 +34,7 @@ from app.integrations.connectors.posthog.client import (
     normalize_posthog_endpoint,
     validate_posthog_key_format,
 )
+from app.integrations.connectors.posthog.normalizer import normalize_posthog_events
 from app.integrations.connectors.posthog.queries import (
     build_daily_overall_query,
     build_product_query,
@@ -177,6 +179,65 @@ def test_posthog_real_projects_response_validates_project_query_id() -> None:
     assert calls[1].kwargs["json"] == {
         "query": {"kind": "HogQLQuery", "query": "SELECT 1"}
     }
+
+
+def test_posthog_project_discovery_follows_all_pages() -> None:
+    pages = [
+        {
+            "results": [{"id": 1, "project_id": 11, "name": "First"}],
+            "next": "https://us.posthog.com/api/projects/?offset=1",
+        },
+        {"results": [{"id": 2, "project_id": 22, "name": "Second"}], "next": None},
+    ]
+
+    with patch(
+        "socket.getaddrinfo",
+        return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("34.120.1.5", 443))],
+    ):
+        client = PostHogClient(api_key="phx_pagination_key_123")
+        with patch.object(client, "_request", side_effect=pages) as request:
+            projects = client.list_projects()
+
+    assert [project["project_id"] for project in projects] == ["11", "22"]
+    assert request.call_args_list[1].args[1] == "/api/projects/?offset=1"
+
+
+def test_posthog_rejects_project_pagination_to_another_host() -> None:
+    with patch(
+        "socket.getaddrinfo",
+        return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("34.120.1.5", 443))],
+    ):
+        client = PostHogClient(api_key="phx_pagination_key_123")
+        with patch.object(
+            client,
+            "_request",
+            return_value={
+                "results": [{"id": 1, "project_id": 11, "name": "First"}],
+                "next": "https://attacker.example/api/projects/?offset=1",
+            },
+        ):
+            with pytest.raises(PostHogClientError, match="unexpected endpoint"):
+                client.list_projects()
+
+
+def test_posthog_event_timestamps_are_utc_and_invalid_dates_fail() -> None:
+    metric = normalize_posthog_events(
+        [
+            {
+                "event": "$pageview",
+                "timestamp": "2026-01-02T00:30:00+02:00",
+                "distinct_id": "visitor-1",
+            }
+        ],
+        store_id=uuid.uuid4(),
+    )[0]
+    assert metric.report_date == date(2026, 1, 1)
+
+    with pytest.raises(ValueError, match="Invalid PostHog event timestamp"):
+        normalize_posthog_events(
+            [{"event": "$pageview", "timestamp": "invalid"}],
+            store_id=uuid.uuid4(),
+        )
 
 
 def test_posthog_validation_tries_projects_until_query_is_allowed() -> None:
@@ -326,6 +387,37 @@ def test_posthog_authentication_and_credential_security(db: Session) -> None:
     assert raw_key not in str(list_available_providers(store=store, db=db))
 
 
+def test_posthog_sync_forwards_historical_date_range(
+    db: Session,
+) -> None:
+    _, store = _create_merchant_and_store(db, "ph_history@test.com", "ph-history.myshopify.com")
+    connection = DataSourceConnection(
+        store_id=store.id,
+        provider="posthog",
+        auth_type="api_key",
+        encrypted_access_token="encrypted-test-token",
+        connection_status="connected",
+        provider_property_id="55",
+    )
+    db.add(connection)
+    db.commit()
+    connector = MagicMock()
+    connector.get_connection.return_value = connection
+    connector.initial_sync.return_value = SyncResult(success=True, records_synced=1)
+    start_date = date(2025, 1, 1)
+    end_date = date(2025, 1, 14)
+
+    with patch("app.api.posthog.PostHogConnector", return_value=connector):
+        response = trigger_posthog_sync(
+            store=store,
+            db=db,
+            payload=PostHogSyncRequest(start_date=start_date, end_date=end_date),
+        )
+
+    assert response.success is True
+    connector.initial_sync.assert_called_once_with(date_range=(start_date, end_date))
+
+
 def test_posthog_hogql_sync_product_mapping_and_incremental_lookback(db: Session) -> None:
     """Verify HogQL sync, product/variant mapping, unmapped safety, and idempotent lookback."""
     _, store = _create_merchant_and_store(db, "ph_sync@test.com", "ph-sync.myshopify.com")
@@ -357,16 +449,20 @@ def test_posthog_hogql_sync_product_mapping_and_incremental_lookback(db: Session
                 store=store,
                 db=db,
             )
-        select_posthog_project(
-            payload=PostHogProjectSelectRequest(
-                project_id="55",
-                project_name="Main Shop",
-                event_mapping={"product_views": "pdp_opened"},
-                property_mapping={"product_id_property": "prod_ref"},
-            ),
-            store=store,
-            db=db,
-        )
+        with patch(
+            "app.integrations.connectors.posthog.connector.PostHogConnector.validate_project",
+            return_value=True,
+        ):
+            select_posthog_project(
+                payload=PostHogProjectSelectRequest(
+                    project_id="55",
+                    project_name="Main Shop",
+                    event_mapping={"product_views": "pdp_opened"},
+                    property_mapping={"product_id_property": "prod_ref"},
+                ),
+                store=store,
+                db=db,
+            )
 
         today_str = datetime.now(timezone.utc).date().isoformat()
         overall_payload = {
@@ -469,11 +565,15 @@ def test_posthog_missing_sessions_not_inferred_from_distinct_id(db: Session) -> 
     with patch("socket.getaddrinfo", return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("34.120.1.5", 443))]):
         with patch.object(PostHogClient, "test_connection", return_value=True):
             connect_posthog(payload=PostHogConnectRequest(api_key="phx_miss_key_123456"), store=store, db=db)
-        select_posthog_project(
-            payload=PostHogProjectSelectRequest(project_id="77", project_name="Minimal"),
-            store=store,
-            db=db,
-        )
+        with patch(
+            "app.integrations.connectors.posthog.connector.PostHogConnector.validate_project",
+            return_value=True,
+        ):
+            select_posthog_project(
+                payload=PostHogProjectSelectRequest(project_id="77", project_name="Minimal"),
+                store=store,
+                db=db,
+            )
 
         overall_no_sess = {
             "columns": [

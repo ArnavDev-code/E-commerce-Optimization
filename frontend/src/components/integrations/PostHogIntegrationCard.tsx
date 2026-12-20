@@ -353,10 +353,11 @@ export const PostHogIntegrationCard: React.FC = () => {
               )}
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                <label htmlFor="posthog-api-key" className="block text-xs font-semibold text-slate-700 mb-1.5">
                   Personal API Key (Read-Only Scopes)
                 </label>
                 <input
+                  id="posthog-api-key"
                   type="password"
                   value={apiKeyInput}
                   onChange={(e) => setApiKeyInput(e.target.value)}

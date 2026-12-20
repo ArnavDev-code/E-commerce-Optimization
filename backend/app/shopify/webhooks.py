@@ -542,5 +542,8 @@ class ShopifyWebhookManager:
         logger.info("Handling app/uninstalled for shop %s", store.shop_domain)
         store.is_active = False
         store.access_token_encrypted = None
+        store.refresh_token_encrypted = None
+        store.access_token_expires_at = None
+        store.refresh_token_expires_at = None
         store.uninstalled_at = now
         store.sync_status = "idle"

@@ -96,7 +96,7 @@ def test_diagnose_all_4_leak_rules(db: Session) -> None:
 
 
 def test_recommendation_prioritization_and_profit_scoring(db: Session) -> None:
-    """Verify 4-factor scoring model (Impact, Confidence, Margin/Stock, Feasibility) and profit lift calculation."""
+    """Verify deterministic prioritization and keep unvalidated profit estimates unavailable."""
     seed_demo_data(db, force_reset=True)
     store = db.query(ConnectedStore).first()
     assert store is not None
@@ -132,12 +132,8 @@ def test_recommendation_prioritization_and_profit_scoring(db: Session) -> None:
         assert breakdown["weights"]["margin_stock"] == 0.20
         assert breakdown["weights"]["feasibility"] == 0.20
 
-        # When product has valid unit_cost and price, profit estimate must be calculated
-        if rec.product_id:
-            prod = db.query(Product).filter(Product.id == rec.product_id).first()
-            if prod and prod.price and prod.unit_cost and prod.price > prod.unit_cost:
-                assert rec.potential_impact_estimate is not None
-                assert float(rec.potential_impact_estimate) > 0.0
+        # No recovery rate is measured, so COGS alone cannot support a profit estimate.
+        assert rec.potential_impact_estimate is None
 
 
 def test_missing_cogs_handling_does_not_fabricate(db: Session) -> None:
@@ -337,3 +333,286 @@ def test_cross_merchant_isolation_on_recommendations_and_diagnoses(db: Session) 
             db=db,
         )
     assert exc_mut.value.status_code == 404
+
+
+def test_repeat_evaluation_updates_existing_leaks_without_duplicates(db: Session) -> None:
+    seed_demo_data(db, force_reset=True)
+    store = db.query(ConnectedStore).first()
+    assert store is not None
+
+    first = _ensure_leaks(db, store)
+    first_count = db.query(DetectedLeak).filter(DetectedLeak.store_id == store.id).count()
+    second = _ensure_leaks(db, store)
+    second_count = db.query(DetectedLeak).filter(DetectedLeak.store_id == store.id).count()
+
+    assert len(second) == len(first)
+    assert second_count == first_count
+
+
+def test_recommendation_generation_evaluates_storewide_ga4_data(db: Session) -> None:
+    from app.models.analytics import GA4Metric
+
+    merchant = Merchant(
+        email=f"ga4-merchant-{uuid.uuid4().hex[:8]}@example.com",
+        password_hash="testhash",
+        is_demo=False,
+    )
+    db.add(merchant)
+    db.flush()
+    store = ConnectedStore(
+        merchant_id=merchant.id,
+        platform="shopify",
+        shop_domain=f"ga4-store-{uuid.uuid4().hex[:8]}.myshopify.com",
+        is_active=True,
+    )
+    db.add(store)
+    db.flush()
+
+    end_date = date.today()
+    start_date = end_date - timedelta(days=30)
+    db.add_all(
+        [
+            GA4Metric(
+                store_id=store.id,
+                report_date=start_date - timedelta(days=1),
+                dimension_type="overall",
+                sessions=100,
+                product_views=100,
+                add_to_carts=20,
+            ),
+            GA4Metric(
+                store_id=store.id,
+                report_date=end_date,
+                dimension_type="overall",
+                sessions=100,
+                product_views=100,
+                add_to_carts=10,
+            ),
+        ]
+    )
+    db.commit()
+
+    generated = generate_recommendations(
+        payload=RecommendationGenerateRequest(),
+        store=store,
+        db=db,
+    )
+
+    assert generated
+    assert generated[0].product_id is None
+    assert generated[0].metric_to_monitor == "add_to_cart_rate"
+    assert store.last_evaluation_status == "recommendations_available"
+    assert store.last_evaluation_at is not None
+
+    generate_recommendations(
+        payload=RecommendationGenerateRequest(),
+        store=store,
+        db=db,
+    )
+    assert db.query(DetectedLeak).filter(DetectedLeak.store_id == store.id).count() == 1
+    assert db.query(Recommendation).filter(Recommendation.store_id == store.id).count() == 1
+
+
+def test_empty_store_evaluation_persists_insufficient_data_status(db: Session) -> None:
+    merchant = Merchant(
+        email=f"empty-merchant-{uuid.uuid4().hex[:8]}@example.com",
+        password_hash="testhash",
+        is_demo=False,
+    )
+    db.add(merchant)
+    db.flush()
+    store = ConnectedStore(
+        merchant_id=merchant.id,
+        platform="shopify",
+        shop_domain=f"empty-store-{uuid.uuid4().hex[:8]}.myshopify.com",
+        is_active=True,
+    )
+    db.add(store)
+    db.commit()
+
+    generated = generate_recommendations(
+        payload=RecommendationGenerateRequest(),
+        store=store,
+        db=db,
+    )
+
+    assert generated == []
+    assert store.last_evaluation_status == "insufficient_data"
+    assert store.last_evaluation_at is not None
+
+
+@pytest.mark.parametrize(("segment_views", "expect_gap"), [(99, False), (100, True)])
+def test_device_gap_requires_minimum_segment_samples(
+    db: Session,
+    segment_views: int,
+    expect_gap: bool,
+) -> None:
+    from app.models.analytics import GA4Metric
+
+    merchant = Merchant(
+        email=f"device-merchant-{uuid.uuid4().hex[:8]}@example.com",
+        password_hash="testhash",
+        is_demo=False,
+    )
+    db.add(merchant)
+    db.flush()
+    store = ConnectedStore(
+        merchant_id=merchant.id,
+        platform="shopify",
+        shop_domain=f"device-store-{uuid.uuid4().hex[:8]}.myshopify.com",
+        is_active=True,
+    )
+    db.add(store)
+    db.flush()
+
+    report_date = date.today()
+    db.add(
+        GA4Metric(
+            store_id=store.id,
+            report_date=report_date,
+            dimension_type="overall",
+            product_views=segment_views * 2,
+            add_to_carts=10,
+        )
+    )
+    db.add_all(
+        [
+            GA4Metric(
+                store_id=store.id,
+                report_date=report_date,
+                dimension_type="device",
+                dimension_value="mobile",
+                product_views=segment_views,
+                purchases=1,
+            ),
+            GA4Metric(
+                store_id=store.id,
+                report_date=report_date,
+                dimension_type="device",
+                dimension_value="desktop",
+                product_views=segment_views,
+                purchases=10,
+            ),
+        ]
+    )
+    db.commit()
+
+    leaks = LeakDetector(db, store.id).run_detection(
+        report_date - timedelta(days=30),
+        report_date,
+        save_to_db=False,
+    )
+    assert any(leak.leak_type == "device_conversion_gap" for leak in leaks) is expect_gap
+
+
+def test_ad_decline_keeps_platform_conversions_separate_from_shopify_orders(db: Session) -> None:
+    from app.models.ads import AdPerformanceMetric
+    from app.engine.cro.evidence_builder import EvidenceBuilder
+
+    merchant = Merchant(
+        email=f"ads-merchant-{uuid.uuid4().hex[:8]}@example.com",
+        password_hash="testhash",
+        is_demo=False,
+    )
+    db.add(merchant)
+    db.flush()
+    store = ConnectedStore(
+        merchant_id=merchant.id,
+        platform="shopify",
+        shop_domain=f"ads-store-{uuid.uuid4().hex[:8]}.myshopify.com",
+        is_active=True,
+    )
+    db.add(store)
+    db.flush()
+
+    end_date = date.today()
+    start_date = end_date - timedelta(days=30)
+    db.add_all(
+        [
+            AdPerformanceMetric(
+                store_id=store.id,
+                provider="google_ads",
+                ad_account_id="account",
+                campaign_id="campaign",
+                campaign_name="Campaign",
+                ad_id="",
+                report_date=start_date - timedelta(days=1),
+                spend=Decimal("100"),
+                clicks=100,
+                attributed_conversions=Decimal("10"),
+                attribution_window="google_ads_default",
+                account_timezone="UTC",
+            ),
+            AdPerformanceMetric(
+                store_id=store.id,
+                provider="google_ads",
+                ad_account_id="account",
+                campaign_id="campaign",
+                campaign_name="Campaign",
+                ad_id="",
+                report_date=end_date,
+                spend=Decimal("150"),
+                clicks=100,
+                attributed_conversions=Decimal("5"),
+                attribution_window="google_ads_default",
+                account_timezone="UTC",
+            ),
+        ]
+    )
+    db.commit()
+
+    leaks = LeakDetector(db, store.id).run_detection(start_date, end_date, save_to_db=True)
+    ad_leak = next(leak for leak in leaks if leak.leak_type == "google_ads_conversion_decline")
+    evidence = EvidenceBuilder(db, store.id).build_for_leak(ad_leak)
+    core_evidence = next(item for item in evidence.items if item.evidence_id == "EV-LEAK-001")
+    assert core_evidence.source_provider == "google_ads"
+    assert "not Shopify purchases" in (core_evidence.entity_label or "")
+
+    recommendations = RecommendationEngine(
+        db, store.id, provider=FallbackLLMProvider()
+    ).generate_recommendations_for_leak(ad_leak.id, save_to_db=True)
+    assert recommendations[0].cro_category == "paid_acquisition"
+    assert recommendations[0].potential_impact_estimate is None
+
+
+def test_gemini_consent_is_checked_each_generation(db: Session) -> None:
+    seed_demo_data(db, force_reset=True)
+    store = db.query(ConnectedStore).first()
+    assert store is not None
+    leak = _ensure_leaks(db, store)[0]
+    merchant = db.get(Merchant, store.merchant_id)
+    assert merchant is not None
+
+    class TrackingGemini:
+        model = "configured-test-model"
+        calls = 0
+
+        @property
+        def provider_name(self) -> str:
+            return "gemini"
+
+        def generate_recommendations(self, context):
+            self.calls += 1
+            return FallbackLLMProvider().generate_recommendations(context)
+
+    provider = TrackingGemini()
+    merchant.ai_data_consent = False
+    db.commit()
+    RecommendationEngine(db, store.id, provider=provider).generate_recommendations_for_leak(
+        leak.id, save_to_db=False
+    )
+    assert provider.calls == 0
+
+    merchant.ai_data_consent = True
+    db.commit()
+    RecommendationEngine(db, store.id, provider=provider).generate_recommendations_for_leak(
+        leak.id, save_to_db=False, force_refresh=True
+    )
+    assert provider.calls == 1
+
+    merchant.ai_data_consent = False
+    db.commit()
+    RecommendationEngine(db, store.id, provider=provider).generate_recommendations_for_leak(
+        leak.id, save_to_db=False, force_refresh=True
+    )
+    assert provider.calls == 1

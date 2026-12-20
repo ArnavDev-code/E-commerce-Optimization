@@ -1,437 +1,189 @@
 # API Reference
 
-Base URL: `http://localhost:8000/api/v1`
-
-All endpoints return JSON. Errors follow the format:
-
-```json
-{
-  "detail": "Human-readable error message"
-}
-```
-
-> **Legend:** ✅ Implemented | 🔲 Planned
-
----
-
-## Health & System
-
-| Status | Method | Endpoint       | Description                |
-| ------ | ------ | -------------- | -------------------------- |
-| ✅     | GET    | `/health`      | Health check and DB status |
-
-### `GET /health`
-
-Returns application health and database connectivity.
-
-**Response** `200 OK`
-
-```json
-{
-  "status": "healthy",
-  "database": "connected",
-  "demo_mode": true,
-  "version": "0.1.0"
-}
-```
-
----
-
-## Stores
-
-Manage connected Shopify stores.
-
-| Status | Method | Endpoint                        | Description                     |
-| ------ | ------ | ------------------------------- | ------------------------------- |
-| ✅     | GET    | `/stores`                       | List all connected stores       |
-| ✅     | GET    | `/stores/{store_id}`            | Get store details               |
-| 🔲     | POST   | `/stores/{store_id}/sync`       | Trigger data sync               |
-| 🔲     | GET    | `/stores/{store_id}/sync/status`| Check sync status               |
-| 🔲     | DELETE | `/stores/{store_id}`            | Disconnect a store              |
-
-### `GET /stores`
-
-**Response** `200 OK`
-
-```json
-[
-  {
-    "id": "uuid",
-    "shopify_domain": "my-store.myshopify.com",
-    "store_name": "My Store",
-    "sync_status": "synced",
-    "last_synced_at": "2026-11-18T10:00:00Z",
-    "created_at": "2026-11-15T08:00:00Z"
-  }
-]
-```
-
-### `POST /stores/{store_id}/sync`
-
-Triggers an asynchronous data sync from Shopify. Returns immediately with sync job status.
-
-**Response** `202 Accepted`
-
-```json
-{
-  "sync_id": "uuid",
-  "status": "in_progress",
-  "started_at": "2026-11-18T10:00:00Z"
-}
-```
-
----
-
-## Shopify OAuth
-
-Handle Shopify app installation via OAuth 2.0.
-
-| Status | Method | Endpoint                        | Description                     |
-| ------ | ------ | ------------------------------- | ------------------------------- |
-| 🔲     | GET    | `/shopify/install`              | Start OAuth flow                |
-| 🔲     | GET    | `/shopify/callback`             | OAuth callback handler          |
-
-### `GET /shopify/install`
-
-**Query Parameters**
-
-| Param  | Type   | Required | Description                            |
-| ------ | ------ | -------- | -------------------------------------- |
-| `shop` | string | Yes      | Shopify store domain (e.g., `my-store.myshopify.com`) |
-
-**Response** `302 Redirect` to Shopify OAuth consent screen.
-
-### `GET /shopify/callback`
-
-Handles the OAuth callback from Shopify. Exchanges the authorization code for an access token, encrypts it, and stores it in the database.
-
-**Query Parameters** (provided by Shopify)
-
-| Param     | Type   | Description               |
-| --------- | ------ | ------------------------- |
-| `code`    | string | Authorization code        |
-| `shop`    | string | Store domain              |
-| `hmac`    | string | HMAC signature for verification |
-
-**Response** `302 Redirect` to the frontend dashboard.
-
----
-
-## Products
-
-Product catalog and performance data.
-
-| Status | Method | Endpoint                               | Description                      |
-| ------ | ------ | -------------------------------------- | -------------------------------- |
-| ✅     | GET    | `/stores/{store_id}/products`          | List products with metrics       |
-| ✅     | GET    | `/stores/{store_id}/products/{id}`     | Get product detail               |
-| 🔲     | GET    | `/stores/{store_id}/products/top`      | Top products by revenue          |
-| 🔲     | GET    | `/stores/{store_id}/products/at-risk`  | Products with conversion issues  |
-
-### `GET /stores/{store_id}/products`
-
-**Query Parameters**
-
-| Param       | Type    | Default | Description                          |
-| ----------- | ------- | ------- | ------------------------------------ |
-| `page`      | int     | 1       | Page number                          |
-| `page_size` | int     | 20      | Results per page (max 100)           |
-| `category`  | string  | —       | Filter by category                   |
-| `sort_by`   | string  | `title` | Sort field: `title`, `revenue`, `conversion_rate` |
-| `order`     | string  | `asc`   | Sort order: `asc` or `desc`          |
-
-**Response** `200 OK`
-
-```json
-{
-  "items": [
-    {
-      "id": "uuid",
-      "shopify_product_id": "123456",
-      "title": "Classic T-Shirt",
-      "category": "Apparel",
-      "price": 29.99,
-      "sessions": 1200,
-      "product_views": 980,
-      "add_to_carts": 245,
-      "checkouts_initiated": 147,
-      "purchases": 98,
-      "revenue": 2939.02,
-      "conversion_rate": 0.0817,
-      "cart_abandonment_rate": 0.40
-    }
-  ],
-  "total": 24,
-  "page": 1,
-  "page_size": 20
-}
-```
-
----
-
-## Funnel Analytics
-
-Conversion funnel data and stage-by-stage analysis.
-
-| Status | Method | Endpoint                                | Description                        |
-| ------ | ------ | --------------------------------------- | ---------------------------------- |
-| ✅     | GET    | `/stores/{store_id}/funnel`             | Full funnel overview               |
-| ✅     | GET    | `/stores/{store_id}/funnel/stages`      | Stage-by-stage breakdown           |
-| 🔲     | GET    | `/stores/{store_id}/funnel/trends`      | Funnel trends over time            |
-| 🔲     | GET    | `/stores/{store_id}/funnel/by-category` | Funnel breakdown by category       |
-
-### `GET /stores/{store_id}/funnel`
-
-Returns the complete funnel with absolute counts and drop-off rates at each stage.
-
-**Query Parameters**
-
-| Param       | Type   | Default  | Description                          |
-| ----------- | ------ | -------- | ------------------------------------ |
-| `days`      | int    | 30       | Lookback period in days              |
-
-**Response** `200 OK`
-
-```json
-{
-  "period_days": 30,
-  "stages": [
-    {
-      "name": "Sessions",
-      "count": 15000,
-      "rate": 1.0,
-      "drop_off_rate": null
-    },
-    {
-      "name": "Product Views",
-      "count": 10500,
-      "rate": 0.70,
-      "drop_off_rate": 0.30
-    },
-    {
-      "name": "Add to Cart",
-      "count": 3150,
-      "rate": 0.30,
-      "drop_off_rate": 0.70
-    },
-    {
-      "name": "Checkout Initiated",
-      "count": 1890,
-      "rate": 0.60,
-      "drop_off_rate": 0.40
-    },
-    {
-      "name": "Purchase",
-      "count": 1134,
-      "rate": 0.60,
-      "drop_off_rate": 0.40
-    }
-  ],
-  "overall_conversion_rate": 0.0756,
-  "total_revenue": 67890.50
-}
-```
-
----
-
-## Leaks
-
-Detected conversion leaks with revenue impact analysis.
-
-| Status | Method | Endpoint                                        | Description                        |
-| ------ | ------ | ----------------------------------------------- | ---------------------------------- |
-| 🔲     | GET    | `/stores/{store_id}/leaks`                      | List all detected leaks            |
-| 🔲     | GET    | `/stores/{store_id}/leaks/{leak_id}`            | Get leak details                   |
-| 🔲     | GET    | `/stores/{store_id}/leaks/summary`              | Leak summary with total impact     |
-| 🔲     | POST   | `/stores/{store_id}/leaks/{leak_id}/dismiss`    | Dismiss a leak                     |
-| 🔲     | POST   | `/stores/{store_id}/leaks/{leak_id}/resolve`    | Mark a leak as resolved            |
-
-### `GET /stores/{store_id}/leaks`
-
-**Query Parameters**
-
-| Param       | Type   | Default    | Description                              |
-| ----------- | ------ | ---------- | ---------------------------------------- |
-| `severity`  | string | —          | Filter: `critical`, `high`, `medium`, `low` |
-| `stage`     | string | —          | Filter by funnel stage                   |
-| `status`    | string | `active`   | Filter: `active`, `dismissed`, `resolved` |
-| `sort_by`   | string | `impact`   | Sort: `impact`, `severity`, `created_at` |
-
-**Response** `200 OK`
-
-```json
-{
-  "items": [
-    {
-      "id": "uuid",
-      "type": "high_cart_abandonment",
-      "severity": "critical",
-      "funnel_stage": "Add to Cart → Checkout",
-      "affected_products": ["Classic T-Shirt", "Summer Dress"],
-      "current_rate": 0.73,
-      "benchmark_rate": 0.45,
-      "estimated_weekly_revenue_loss": 2340.00,
-      "status": "active",
-      "detected_at": "2026-11-17T14:30:00Z"
-    }
-  ],
-  "total": 8,
-  "total_weekly_revenue_loss": 12450.00
-}
-```
-
----
-
-## Recommendations
-
-AI-generated recommendations for fixing detected leaks.
-
-| Status | Method | Endpoint                                                   | Description                     |
-| ------ | ------ | ---------------------------------------------------------- | ------------------------------- |
-| 🔲     | GET    | `/stores/{store_id}/recommendations`                       | List all recommendations        |
-| 🔲     | GET    | `/stores/{store_id}/recommendations/{id}`                  | Get recommendation details      |
-| 🔲     | POST   | `/stores/{store_id}/leaks/{leak_id}/recommendations`       | Generate recommendations for a leak |
-
-### `GET /stores/{store_id}/recommendations`
-
-**Query Parameters**
-
-| Param      | Type   | Default    | Description                              |
-| ---------- | ------ | ---------- | ---------------------------------------- |
-| `priority` | string | —          | Filter: `high`, `medium`, `low`          |
-| `status`   | string | `pending`  | Filter: `pending`, `applied`, `skipped`  |
-
-**Response** `200 OK`
-
-```json
-{
-  "items": [
-    {
-      "id": "uuid",
-      "leak_id": "uuid",
-      "priority": "high",
-      "title": "Add urgency messaging to checkout",
-      "description": "Products 'Classic T-Shirt' and 'Summer Dress' have cart abandonment rates 28 percentage points above your store average. Adding low-stock indicators and limited-time messaging can reduce abandonment by 15-20%.",
-      "estimated_revenue_recovery": 1170.00,
-      "effort": "low",
-      "category": "checkout_optimization",
-      "status": "pending",
-      "generated_at": "2026-11-17T14:35:00Z"
-    }
-  ],
-  "total": 12,
-  "total_potential_recovery": 8900.00
-}
-```
-
----
-
-## Analytics (GA4)
-
-Google Analytics 4 data integration endpoints.
-
-| Status | Method | Endpoint                                           | Description                     |
-| ------ | ------ | -------------------------------------------------- | ------------------------------- |
-| 🔲     | GET    | `/stores/{store_id}/analytics/ga4/status`          | GA4 connection status           |
-| 🔲     | GET    | `/stores/{store_id}/analytics/ga4/traffic`         | Traffic sources and volume      |
-| 🔲     | GET    | `/stores/{store_id}/analytics/ga4/behavior`        | On-site behavior metrics        |
-| 🔲     | GET    | `/stores/{store_id}/analytics/ga4/conversions`     | GA4 conversion data             |
-
-### `GET /stores/{store_id}/analytics/ga4/status`
-
-**Response** `200 OK`
-
-```json
-{
-  "status": "connected",
-  "property_id": "123456789",
-  "property_name": "My Shopify Store",
-  "last_data_date": "2026-11-17"
-}
-```
-
----
-
-## Dashboard
-
-Pre-aggregated data for the frontend dashboard.
-
-| Status | Method | Endpoint                                     | Description                        |
-| ------ | ------ | -------------------------------------------- | ---------------------------------- |
-| 🔲     | GET    | `/stores/{store_id}/dashboard/summary`       | Key metrics summary                |
-| 🔲     | GET    | `/stores/{store_id}/dashboard/trends`        | Time-series trend data             |
-| 🔲     | GET    | `/stores/{store_id}/dashboard/top-leaks`     | Top 5 leaks by revenue impact      |
-
-### `GET /stores/{store_id}/dashboard/summary`
-
-**Response** `200 OK`
-
-```json
-{
-  "period_days": 30,
-  "total_sessions": 15000,
-  "total_revenue": 67890.50,
-  "overall_conversion_rate": 0.0756,
-  "total_leaks_detected": 8,
-  "total_weekly_revenue_at_risk": 12450.00,
-  "top_leak_category": "Cart Abandonment",
-  "recommendations_pending": 12
-}
-```
-
----
-
-## Pagination
-
-All list endpoints support pagination:
-
-| Param       | Type | Default | Description               |
-| ----------- | ---- | ------- | ------------------------- |
-| `page`      | int  | 1       | Page number (1-indexed)   |
-| `page_size` | int  | 20      | Results per page (max 100)|
-
-Paginated responses include:
-
-```json
-{
-  "items": [],
-  "total": 100,
-  "page": 1,
-  "page_size": 20
-}
-```
-
----
-
-## Error Codes
-
-| Status Code | Meaning                                          |
-| ----------- | ------------------------------------------------ |
-| 400         | Bad request — invalid parameters                 |
-| 401         | Unauthorized — missing or invalid authentication |
-| 404         | Resource not found                               |
-| 422         | Validation error — request body didn't validate  |
-| 429         | Rate limited — too many requests                 |
-| 500         | Internal server error                            |
-
-Error response body:
-
-```json
-{
-  "detail": "Store not found"
-}
-```
-
-Validation errors (422):
-
-```json
-{
-  "detail": [
-    {
-      "loc": ["query", "page_size"],
-      "msg": "ensure this value is less than or equal to 100",
-      "type": "value_error"
-    }
-  ]
-}
-```
+Base URL: `http://localhost:8000/api`
+
+The backend exposes interactive OpenAPI documentation at `/docs` and `/redoc`.
+Unless noted as an OAuth callback, webhook, or health check, endpoints require
+`Authorization: Bearer <access-token>` and operate on the authenticated
+merchant's active store. Request and response models in OpenAPI are the
+authoritative schema.
+
+## System and authentication
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| `GET` | `/health` | Database-backed liveness/readiness check |
+| `POST` | `/auth/register` | Register a merchant |
+| `POST` | `/auth/login` | Authenticate a merchant |
+| `POST` | `/auth/demo` | Start a demo session |
+| `GET` | `/auth/me` | Read the authenticated merchant profile |
+
+`GET /health` runs a lightweight database query. It returns `200` with
+`status: "healthy"` and `database: "connected"` when the database is reachable,
+or `503` with an unhealthy status when the query fails. It does not expose
+configuration values or credentials.
+
+## Analytics and catalog
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| `GET` | `/analytics/dashboard` | Dashboard summary |
+| `GET` | `/analytics/overview` | Store analytics overview |
+| `GET` | `/analytics/funnel` | Funnel metrics |
+| `GET` | `/analytics/ads` | Aggregated Google Ads and Meta Ads reporting |
+| `GET` | `/products` | List store products and metrics |
+| `GET` | `/products/{product_id}` | Get a product |
+| `PUT` | `/products/{product_id}/cost` | Set a product's unit cost |
+| `POST` | `/products/costs/bulk` | Update product costs in bulk |
+
+Shopify is authoritative for orders and revenue. Advertising-platform
+conversions and conversion value remain separate, platform-attributed metrics;
+they are not verified Shopify purchases.
+
+## Leaks and recommendations
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| `GET` | `/leaks` | List detected leaks |
+| `GET` | `/leaks/{leak_id}` | Get a leak |
+| `POST` | `/leaks/detect` | Run leak detection for a date window |
+| `POST` | `/leaks/{leak_id}/diagnose` | Generate a diagnosis |
+| `GET` | `/leaks/{leak_id}/diagnosis` | Read the latest diagnosis |
+| `GET` | `/recommendations/consent` | Read Gemini data-processing consent |
+| `PUT` | `/recommendations/consent` | Update Gemini data-processing consent |
+| `GET` | `/recommendations/evaluation-status` | Read the last evaluation result |
+| `GET` | `/recommendations` | List prioritized recommendations |
+| `GET` | `/recommendations/{rec_id}` | Get a recommendation |
+| `POST` | `/recommendations/generate` | Evaluate recent data and generate recommendations |
+| `PATCH` | `/recommendations/{rec_id}/status` | Update status and optional merchant notes |
+| `GET` | `/experiments` | List experiments and recorded results |
+| `POST` | `/experiments` | Start an experiment from an accepted recommendation |
+| `PATCH` | `/experiments/{experiment_id}` | Complete or cancel an experiment |
+| `POST` | `/experiments/{experiment_id}/results` | Record measured control/treatment values |
+
+Gemini is optional. When provider credentials/model or merchant consent are
+missing, generation uses the deterministic fallback. Only aggregated evidence
+is eligible for Gemini; generation is not triggered by dashboard loads. Consent
+is stored against the authenticated merchant and defaults to disabled. The
+consent response exposes only a boolean `gemini_enabled` status, never a key.
+The evaluation-status response is `not_run`, `insufficient_data`, `no_leaks`,
+`no_recommendations`, or `recommendations_available`. Regeneration evaluates
+the recent 30-day window by default (`days` may be set from 7 to 90), then
+generates from detected leaks. Repeat evaluations update matching leak records
+instead of creating duplicates.
+The evaluation uses product-level storefront events plus store-level GA4 and
+PostHog funnel aggregates where available. Device conversion-gap findings
+require at least 100 views in both mobile and desktop segments and are marked
+directional rather than statistically significant. Advertising trend findings
+require aligned provider attribution windows, currencies, sufficient clicks,
+increased spend, and declining platform-reported conversions; they never imply
+verified Shopify orders or campaign-to-product mappings.
+
+Recommendation statuses include `new`, `accepted`, `rejected`, `in_progress`,
+`experiment_running`, `implemented`, `completed`, and `archived`. An experiment
+created from a recommendation is store-scoped and starts as running. Before/after
+comparisons are not randomized A/B tests. Recorded results include absolute and
+relative changes; relative change is unavailable when the control value is zero,
+and statistical significance is not inferred by this workflow.
+
+## Shopify
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| `POST` | `/shopify/oauth/authorize` | Start store authorization |
+| `GET` | `/shopify/oauth/callback` | Verify OAuth callback and complete authorization |
+| `GET` | `/shopify/status` | Read active store and recent sync status |
+| `POST` | `/shopify/sync` | Run a store sync |
+| `POST` | `/shopify/disconnect` | Revoke local connection state |
+| `POST` | `/shopify/webhooks` | Receive signed Shopify webhooks |
+| `POST` | `/shopify/compliance/customers/data_request` | Shopify privacy compliance callback |
+| `POST` | `/shopify/compliance/customers/redact` | Shopify privacy compliance callback |
+| `POST` | `/shopify/compliance/shop/redact` | Shopify privacy compliance callback |
+
+OAuth callback and webhook routes verify Shopify signatures. Initial catalog and
+order synchronization is scheduled after successful authorization.
+
+## GA4
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| `GET` | `/integrations/ga4/connect` | Get Google OAuth URL |
+| `GET` | `/integrations/ga4/callback` | Complete Google OAuth |
+| `GET` | `/integrations/ga4/status` | Read connection status |
+| `GET` | `/integrations/ga4/properties` | Discover accounts and properties |
+| `POST` | `/integrations/ga4/select-property` | Select a GA4 property |
+| `POST` | `/integrations/ga4/sync` | Sync GA4 reporting |
+| `POST` | `/integrations/ga4/disconnect` | Revoke and clear the connection |
+
+The connector requests read-only Analytics access.
+GA4 sync accepts `{ "days": 30 }` for a recent range or both
+`start_date` and `end_date` (`YYYY-MM-DD`) for a historical range. Set
+`incremental: true` instead to refresh the connector's incremental lookback;
+custom dates cannot be combined with incremental sync.
+
+## PostHog
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| `GET` | `/integrations/providers` | List providers and sanitized connection status |
+| `POST` | `/integrations/posthog/connect` | Validate and save a Personal API Key |
+| `GET` | `/integrations/posthog/status` | Read connection status |
+| `GET` | `/integrations/posthog/projects` | Discover accessible projects |
+| `POST` | `/integrations/posthog/project` | Select a project and optional event mappings |
+| `POST` | `/integrations/posthog/sync` | Sync aggregated project metrics |
+| `POST` | `/integrations/posthog/disconnect` | Clear the PostHog connection |
+
+PostHog credentials are submitted to the authenticated backend and encrypted at
+rest; do not send them to the frontend build configuration.
+PostHog sync accepts the same `days`, custom `start_date`/`end_date`, and
+`incremental` request fields as GA4.
+
+## Google Ads
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| `GET` | `/integrations/google-ads/connect` | Get OAuth URL |
+| `GET` | `/integrations/google-ads/callback` | Complete OAuth |
+| `GET` | `/integrations/google-ads/status` | Read connection/sync status |
+| `GET` | `/integrations/google-ads/accounts` | Discover accessible customer accounts |
+| `POST` | `/integrations/google-ads/select-account` | Select a customer account |
+| `POST` | `/integrations/google-ads/sync` | Sync daily campaign reports |
+| `POST` | `/integrations/google-ads/disconnect` | Clear the connection |
+
+Google Ads sync accepts `days` or a custom `start_date`/`end_date` date range;
+`incremental: true` cannot be combined with custom dates. Metrics include
+campaign and ad-group dimensions. Account discovery checks whether an
+accessible account is a manager before querying its `customer_client` hierarchy;
+the endpoint returns partial results with `warnings` when individual roots
+cannot be queried. The REST search request uses Google's fixed page size and
+follows `nextPageToken`; it does not send an unsupported `pageSize` field.
+
+## Meta Ads
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| `GET` | `/integrations/meta-ads/connect` | Get OAuth URL |
+| `GET` | `/integrations/meta-ads/callback` | Complete OAuth |
+| `GET` | `/integrations/meta-ads/status` | Read connection/sync status |
+| `GET` | `/integrations/meta-ads/accounts` | Discover accessible ad accounts |
+| `POST` | `/integrations/meta-ads/select-account` | Select an ad account |
+| `POST` | `/integrations/meta-ads/sync` | Sync daily campaign Insights |
+| `POST` | `/integrations/meta-ads/disconnect` | Clear the connection |
+
+Meta Ads sync accepts `days` or a custom `start_date`/`end_date` date range;
+`incremental: true` cannot be combined with custom dates. Reporting persists
+campaign- and ad-level Insights.
+
+Both advertising integrations are read-only. Their sync responses and
+persisted reporting must not be used as proof of Shopify purchases.
+
+## Errors and provider readiness
+
+Validation errors use `422`; authentication errors use `401`; missing
+store-scoped resources use `404`; external-provider and rate-limit errors may
+use `4xx`/`5xx` responses or an explicit unsuccessful sync response. Check
+connection status and latest sync error before retrying.
+
+The route list describes implemented code, not verified provider access. See
+the [integration readiness matrix](integration-readiness.md) for credentials,
+permissions, persistence, error handling, and current live-validation status.

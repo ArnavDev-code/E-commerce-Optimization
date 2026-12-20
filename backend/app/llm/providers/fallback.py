@@ -38,12 +38,99 @@ class FallbackLLMProvider(BaseLLMProvider):
         price = context.get("price")
         unit_cost = context.get("unit_cost")
         stock = context.get("inventory_quantity")
+        affected_scope = context.get("affected_scope", "product")
+
+        if affected_scope == "ads":
+            provider = "Google Ads" if leak_type.startswith("google_ads") else "Meta Ads"
+            return DiagnosisOutput(
+                issue_summary=(
+                    f"{provider} reported conversions changed from {baseline} to {observed} "
+                    "while ad spend increased."
+                ),
+                observations=[
+                    ConfirmedObservation(
+                        metric="Platform-reported conversions",
+                        observed_value=observed,
+                        baseline_value=baseline,
+                        sample_size=sample,
+                        context=(
+                            f"Reported by {provider}; these are not verified Shopify purchases."
+                        ),
+                    )
+                ],
+                hypotheses=[
+                    HypothesisExplanation(
+                        hypothesis=(
+                            "Attribution settings, campaign mix, or traffic quality may have changed; "
+                            "the aggregate evidence does not establish which cause applies."
+                        ),
+                        supporting_signals=[
+                            "Platform-reported conversions declined while spend increased."
+                        ],
+                        likelihood="low",
+                    )
+                ],
+                missing_information=[
+                    "Campaign-level results partitioned by a consistent attribution window.",
+                    "Explicit campaign-to-landing-page mapping, if store activity is to be compared.",
+                ],
+                recommended_investigation=[
+                    "Review the same provider's campaign reports using matching currency and attribution settings.",
+                    "Keep platform-reported conversions separate from Shopify order counts.",
+                ],
+                recommended_actions=[
+                    "Validate the campaign and attribution data before changing budgets or landing pages."
+                ],
+                confidence_level="low",
+            )
+
+        if affected_scope == "store":
+            return DiagnosisOutput(
+                issue_summary=(
+                    f"Storewide {metric_name} was {observed}% compared with {baseline}% "
+                    "for the available comparison period."
+                ),
+                observations=[
+                    ConfirmedObservation(
+                        metric=metric_name,
+                        observed_value=f"{observed}%",
+                        baseline_value=f"{baseline}%",
+                        sample_size=sample,
+                        context="Aggregated analytics evidence; no product-level attribution is available.",
+                    )
+                ],
+                hypotheses=[
+                    HypothesisExplanation(
+                        hypothesis=(
+                            "Traffic mix, storefront experience, or analytics coverage may have changed; "
+                            "the current aggregate does not identify a root cause."
+                        ),
+                        supporting_signals=[
+                            f"Observed {metric_name} differs from its recorded baseline."
+                        ],
+                        likelihood="low",
+                    )
+                ],
+                missing_information=[
+                    "Comparable device- and traffic-source-level outcomes.",
+                    "Product-level event mapping for locating the affected journey step.",
+                ],
+                recommended_investigation=[
+                    "Check event coverage and compare equivalent date ranges by device and source.",
+                    "Review storefront and checkout changes during the reporting period.",
+                ],
+                recommended_actions=[
+                    "Validate analytics coverage before changing the storefront.",
+                    "If the issue persists, test one documented change and measure the same metric.",
+                ],
+                confidence_level="low",
+            )
 
         if leak_type == "low_atc_rate":
             return DiagnosisOutput(
                 issue_summary=(
-                    f"'{product_name}' generates substantial traffic ({sample:,} views) but has an "
-                    f"Add-to-Cart rate of {observed}%, significantly below the catalog benchmark of {baseline}%."
+                    f"'{product_name}' had an Add-to-Cart rate of {observed}% across {sample:,} "
+                    f"views, below the recorded catalog baseline of {baseline}%."
                 ),
                 observations=[
                     ConfirmedObservation(
@@ -57,8 +144,8 @@ class FallbackLLMProvider(BaseLLMProvider):
                     ConfirmedObservation(
                         metric="Pricing & Economics",
                         observed_value=f"${price:.2f}" if price is not None else "Unknown",
-                        baseline_value="Catalog Median",
-                        sample_size=sample,
+                        baseline_value="Unavailable",
+                        sample_size=1,
                         context=(
                             f"Gross margin: {context.get('margin_pct', 'N/A')}%"
                             if context.get('margin_pct') is not None
@@ -68,26 +155,18 @@ class FallbackLLMProvider(BaseLLMProvider):
                 ],
                 hypotheses=[
                     HypothesisExplanation(
-                        hypothesis="Above-the-fold imagery and copy do not immediately convey unique value or product fit.",
-                        supporting_signals=[
-                            f"High page traffic ({sample:,} views) with only {observed}% conversion to cart",
-                            "Visitors exit without engaging with the product options or size selectors",
-                        ],
+                        hypothesis="Product imagery or copy may not clearly communicate product value.",
+                        supporting_signals=["Observed add-to-cart rate is below the available baseline."],
                         likelihood="high",
                     ),
                     HypothesisExplanation(
-                        hypothesis="Shipping cost or return policy uncertainty before cart creation causes purchase hesitation.",
-                        supporting_signals=[
-                            "Lack of explicit free shipping thresholds visible beside the Buy button",
-                            "Price sensitivity at current price point without immediate trust badges",
-                        ],
+                        hypothesis="Shipping or return-policy uncertainty may contribute to purchase hesitation.",
+                        supporting_signals=["Observed add-to-cart rate is below the available baseline."],
                         likelihood="medium",
                     ),
                     HypothesisExplanation(
-                        hypothesis="Missing or low-visibility customer social proof (reviews, ratings, UGC) at point of decision.",
-                        supporting_signals=[
-                            "No star rating visible immediately beneath the product title",
-                        ],
+                        hypothesis="Social-proof placement may be worth reviewing.",
+                        supporting_signals=["Observed add-to-cart rate is below the available baseline."],
                         likelihood="medium",
                     ),
                 ],
@@ -102,7 +181,7 @@ class FallbackLLMProvider(BaseLLMProvider):
                     "Verify that all product variants and size options display clear availability without confusion.",
                 ],
                 recommended_actions=[
-                    "Implement a persistent sticky Add-to-Cart bar for mobile viewports.",
+                    "Test a clearer, persistent Add-to-Cart control and verify variant availability.",
                     "Prominently place verified customer review stars and photo snippets directly beside product price.",
                     "Add transparent shipping and return badges (e.g., 'Free 3-day shipping & 30-day returns') above the fold.",
                 ],
@@ -112,7 +191,7 @@ class FallbackLLMProvider(BaseLLMProvider):
         elif leak_type == "atc_rate_decline":
             return DiagnosisOutput(
                 issue_summary=(
-                    f"'{product_name}' experienced an abrupt decline in Add-to-Cart rate from {baseline}% "
+                    f"'{product_name}' experienced a decline in Add-to-Cart rate from {baseline}% "
                     f"down to {observed}% over recent comparison periods."
                 ),
                 observations=[
@@ -127,33 +206,37 @@ class FallbackLLMProvider(BaseLLMProvider):
                     ConfirmedObservation(
                         metric="Inventory Status",
                         observed_value=f"{stock} units" if stock is not None else "Unknown",
-                        baseline_value="In Stock (>20)",
+                        baseline_value="Unavailable",
                         sample_size=1,
-                        context="Checked across active product variants.",
+                        context=(
+                            "Current variant inventory is available."
+                            if stock is not None
+                            else "Current variant inventory was not available."
+                        ),
                     ),
                 ],
                 hypotheses=[
                     HypothesisExplanation(
-                        hypothesis="Key popular sizes or variants went out of stock, frustrating potential buyers.",
+                        hypothesis="Low current variant availability may be contributing to the decline.",
                         supporting_signals=[
                             f"Current inventory level is {stock} units" if stock is not None else "Stock levels unconfirmed",
-                            "Sudden period-over-period conversion contraction",
+                            "Add-to-cart rate declined versus the prior period.",
                         ],
-                        likelihood="high" if stock is not None and stock < 20 else "medium",
+                        likelihood="medium" if stock is not None and stock < 20 else "low",
                     ),
                     HypothesisExplanation(
-                        hypothesis="Recent store theme, JavaScript app, or layout update introduced a rendering bug on mobile.",
+                        hypothesis="A storefront usability or technical issue could contribute to the decline.",
                         supporting_signals=[
-                            "Rapid drop without corresponding reduction in raw traffic volume",
+                            "The available evidence does not include theme-change or device diagnostics.",
                         ],
-                        likelihood="medium",
+                        likelihood="low",
                     ),
                     HypothesisExplanation(
-                        hypothesis="Shift in marketing campaign audience mix brought lower-intent traffic to this landing page.",
+                        hypothesis="A change in traffic-source mix may have contributed to the decline.",
                         supporting_signals=[
-                            "Traffic volume held steady while conversion dropped sharply",
+                            "Traffic-source segment outcomes were not included in this product-level finding.",
                         ],
-                        likelihood="medium",
+                        likelihood="low",
                     ),
                 ],
                 missing_information=[
@@ -169,7 +252,7 @@ class FallbackLLMProvider(BaseLLMProvider):
                 recommended_actions=[
                     "Enable 'Back in Stock' email notifications on sold-out variants with estimated restock dates.",
                     "Run automated storefront script checks to verify Add-to-Cart AJAX triggers fire without console errors.",
-                    "Temporarily pause lower-converting top-of-funnel ad adsets pointing directly to this product.",
+                    "Compare the decline by traffic source before making campaign changes.",
                 ],
                 confidence_level="high" if is_sig else "medium",
             )
@@ -191,26 +274,25 @@ class FallbackLLMProvider(BaseLLMProvider):
                 ],
                 hypotheses=[
                     HypothesisExplanation(
-                        hypothesis="Unexpected shipping rates or delivery timelines first revealed inside the cart drawer trigger sticker shock.",
+                        hypothesis="Shipping cost or delivery information may contribute to drop-off before checkout.",
                         supporting_signals=[
                             f"{float(observed):.1f}% checkout progression indicates dropoff occurs before reaching Shopify checkout",
-                            "Customers use cart as a price-checking tool before abandoning",
-                        ],
-                        likelihood="high",
-                    ),
-                    HypothesisExplanation(
-                        hypothesis="Cart drawer lacks a distinct, high-contrast Checkout button or is hindered by aggressive upsell popups.",
-                        supporting_signals=[
-                            "Visitors add item to cart but abandon within the cart drawer interface",
                         ],
                         likelihood="medium",
                     ),
                     HypothesisExplanation(
-                        hypothesis="Missing dynamic payment options (Shop Pay, Apple Pay) in the cart drawer forces unnecessary friction.",
+                        hypothesis="Checkout visibility or cart usability may contribute to drop-off.",
                         supporting_signals=[
-                            "Customers desiring rapid 1-tap checkout bounce when required to enter full address details",
+                            "Cart additions exceed checkout starts in the observed funnel.",
                         ],
                         likelihood="medium",
+                    ),
+                    HypothesisExplanation(
+                        hypothesis="Payment-option availability may affect later checkout completion, but is not measured here.",
+                        supporting_signals=[
+                            "Payment-step diagnostics were not included in the available evidence.",
+                        ],
+                        likelihood="low",
                     ),
                 ],
                 missing_information=[
@@ -228,7 +310,7 @@ class FallbackLLMProvider(BaseLLMProvider):
                     "Embed 1-click accelerated checkout buttons (Shop Pay, Apple Pay) directly inside the cart drawer.",
                     "Simplify cart drawer by removing distracting third-party cross-sells that obscure the primary Checkout CTA.",
                 ],
-                confidence_level="high" if sample >= 30 else "medium",
+                confidence_level="high" if is_sig and sample >= 100 else "medium",
             )
 
         elif leak_type == "low_purchase_completion":
@@ -248,25 +330,25 @@ class FallbackLLMProvider(BaseLLMProvider):
                 ],
                 hypotheses=[
                     HypothesisExplanation(
-                        hypothesis="High taxes, shipping costs, or unexpected delivery surcharges calculated at the final step cause payment abandonment.",
+                        hypothesis="Unexpected totals or delivery terms may contribute to checkout abandonment.",
                         supporting_signals=[
-                            "Drop-off occurs after customers have already entered personal contact information",
-                        ],
-                        likelihood="high",
-                    ),
-                    HypothesisExplanation(
-                        hypothesis="Preferred localized payment methods (e.g., Shop Pay, Klarna, PayPal, Afterpay) are absent or failing.",
-                        supporting_signals=[
-                            "Shoppers abandon at the payment gateway selection stage",
-                        ],
-                        likelihood="high",
-                    ),
-                    HypothesisExplanation(
-                        hypothesis="Security or trust concerns at payment screen (missing SSL/security badges or unclear return guarantees).",
-                        supporting_signals=[
-                            "New customer checkout completion rate lags repeat customer rate",
+                            "Recorded purchases are lower than checkout starts.",
                         ],
                         likelihood="medium",
+                    ),
+                    HypothesisExplanation(
+                        hypothesis="A payment method or gateway issue may contribute; gateway diagnostics are unavailable.",
+                        supporting_signals=[
+                            "The available evidence does not identify a checkout step or gateway error.",
+                        ],
+                        likelihood="low",
+                    ),
+                    HypothesisExplanation(
+                        hypothesis="Checkout trust information may be worth reviewing.",
+                        supporting_signals=[
+                            "Customer-segment and trust-interaction data were not included.",
+                        ],
+                        likelihood="low",
                     ),
                 ],
                 missing_information=[
@@ -284,7 +366,7 @@ class FallbackLLMProvider(BaseLLMProvider):
                     "Display money-back guarantees, secure 256-bit encryption badges, and clear return policy in checkout footer.",
                     "Offer flat-rate or free economy shipping options to eliminate price shock at final payment.",
                 ],
-                confidence_level="high" if sample >= 20 else "medium",
+                confidence_level="high" if is_sig and sample >= 100 else "medium",
             )
 
         else:
@@ -320,6 +402,110 @@ class FallbackLLMProvider(BaseLLMProvider):
         margin_pct = context.get("margin_pct")
         stock = context.get("inventory_quantity")
 
+        if context.get("affected_scope") == "ads":
+            provider = "Google Ads" if leak_type.startswith("google_ads") else "Meta Ads"
+            evidence_package = context.get("evidence_package", {})
+            evidence_items = evidence_package.get("items", []) if isinstance(evidence_package, dict) else []
+            refs = ["EV-LEAK-001"]
+            refs.extend(
+                item["evidence_id"]
+                for item in evidence_items
+                if isinstance(item, dict)
+                and item.get("source_provider") == leak_type.removesuffix("_conversion_decline")
+                and isinstance(item.get("evidence_id"), str)
+            )
+            return [
+                RecommendationItem(
+                    title=f"Review {provider} Reported Conversion Trend",
+                    cro_category="paid_acquisition",
+                    target_stage="paid_acquisition",
+                    detected_problem=(
+                        f"{provider} platform-reported conversions changed from {baseline} "
+                        f"to {observed} while recorded ad spend increased."
+                    ),
+                    verified_observations=[
+                        f"Platform-reported conversions: {observed} current versus {baseline} previous."
+                    ],
+                    potential_explanations=[
+                        "Attribution settings, campaign mix, or traffic quality may have changed."
+                    ],
+                    evidence_refs=refs,
+                    suggested_action=(
+                        "Review spend and platform-reported conversions within the same attribution window. "
+                        "Compare landing-page traffic only where an explicit mapping exists."
+                    ),
+                    business_reason=(
+                        "This flags a platform-reported trend for investigation; it is not proof of Shopify "
+                        "orders or a campaign-to-product relationship."
+                    ),
+                    implementation_effort="medium",
+                    confidence_level="low",
+                    confidence_explanation="The aggregate trend does not establish campaign-level causality.",
+                    risks_or_prerequisites=[
+                        "Keep provider-reported conversions separate from verified Shopify purchases."
+                    ],
+                    missing_data=["Campaign-to-landing-page mapping, if campaign-level analysis is needed."],
+                    metric_to_monitor="platform_reported_conversions",
+                )
+            ]
+
+        if context.get("affected_scope") == "store":
+            metric = context.get("metric_affected", "conversion_rate")
+            is_device_gap = leak_type == "device_conversion_gap"
+            return [
+                RecommendationItem(
+                    title=(
+                        "Investigate the Mobile Conversion Gap"
+                        if is_device_gap
+                        else f"Investigate Storewide {str(metric).replace('_', ' ').title()}"
+                    ),
+                    target_stage=(
+                        "cart"
+                        if leak_type == "high_atc_low_checkout"
+                        else "checkout"
+                        if leak_type == "low_purchase_completion"
+                        else "product_page"
+                    ),
+                    detected_problem=(
+                        f"Storewide {metric} was {observed}% compared with {baseline}% "
+                        "in the available analytics evidence."
+                    ),
+                    verified_observations=[
+                        f"{metric}: {observed}% observed versus {baseline}% baseline."
+                    ],
+                    potential_explanations=[
+                        "The aggregate does not establish a root cause; validate event coverage and segments."
+                    ],
+                    evidence_refs=["EV-LEAK-001"],
+                    suggested_action=(
+                        (
+                            "Review the mobile journey for usability, loading, and checkout issues, then test "
+                            "one verified change against the same conversion metric."
+                        )
+                        if is_device_gap
+                        else (
+                            "Check analytics coverage and review the affected funnel step by device and traffic source. "
+                            "Run one controlled change only after a specific friction point is verified."
+                        )
+                    ),
+                    business_reason=(
+                        "The recommendation is to investigate the observed aggregate gap; no conversion lift "
+                        "or financial recovery is assumed."
+                    ),
+                    why_it_helps="Separates a verified metric change from causes that still require investigation.",
+                    implementation_effort="medium",
+                    confidence_level="low",
+                    confidence_explanation="Store-level aggregated evidence does not identify a root cause.",
+                    risks_or_prerequisites=[
+                        "Confirm that analytics events and purchase data cover comparable date ranges."
+                    ],
+                    missing_data=[
+                        "Device- and source-level outcomes with sufficient sample sizes."
+                    ],
+                    metric_to_monitor=metric,
+                )
+            ]
+
         items: List[RecommendationItem] = []
 
         if leak_type == "low_atc_rate":
@@ -336,8 +522,8 @@ class FallbackLLMProvider(BaseLLMProvider):
                         "star ratings, stock reassurance, and primary variant selector."
                     ),
                     business_reason=(
-                        "Reduces scroll fatigue and ensures the primary conversion action is always accessible, "
-                        "typically lifting mobile product page conversions."
+                        "Keeps the primary conversion action accessible. Measure add-to-cart rate before and "
+                        "after the change; the impact is not assumed."
                     ),
                     implementation_effort="low",
                     confidence_level="high",
@@ -437,7 +623,8 @@ class FallbackLLMProvider(BaseLLMProvider):
                         "(30-day money-back guarantee, SSL security) clearly in checkout footer."
                     ),
                     business_reason=(
-                        "Accelerated checkouts eliminate 80% of form-field friction, recovering high-intent customers."
+                        "Reducing checkout steps may help shoppers complete payment; measure purchase completion "
+                        "before attributing any improvement to the change."
                     ),
                     implementation_effort="low",
                     confidence_level="high",

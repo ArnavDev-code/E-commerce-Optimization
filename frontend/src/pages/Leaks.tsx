@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../api/client';
 import { DetectedLeak, AIDiagnosis } from '../types';
@@ -31,45 +31,46 @@ export const Leaks: React.FC = () => {
   const [loadingDiagnosis, setLoadingDiagnosis] = useState(false);
   const [generatingRecs, setGeneratingRecs] = useState(false);
 
-  const fetchLeaks = async () => {
+  const fetchLeaks = useCallback(async () => {
     setLoading(true);
     try {
       const data = await api.get<DetectedLeak[]>('/leaks');
       setLeaks(data);
-      if (data.length > 0 && !selectedLeak) {
-        setSelectedLeak(data[0] ?? null);
-      }
+      setSelectedLeak((current) => (data.length > 0 && !current ? data[0] ?? null : current));
     } catch (err: any) {
       console.error(err);
     } finally {
       setLoading(false);
     }
-  };
-
-  useEffect(() => {
-    fetchLeaks();
   }, []);
 
-  // Fetch or load diagnosis whenever selected leak changes
   useEffect(() => {
-    if (!selectedLeak) {
+    void fetchLeaks();
+  }, [fetchLeaks]);
+
+  // Fetch or load diagnosis whenever selected leak changes
+  const selectedLeakId = selectedLeak?.id;
+  useEffect(() => {
+    if (!selectedLeakId) {
       setDiagnosis(null);
       return;
     }
     const fetchDiagnosis = async () => {
       setLoadingDiagnosis(true);
       try {
-        const diag = await api.get<AIDiagnosis>(`/leaks/${selectedLeak.id}/diagnosis`);
+        const diag = await api.get<AIDiagnosis>(`/leaks/${selectedLeakId}/diagnosis`);
         setDiagnosis(diag);
       } catch (err) {
-        console.error('Failed to load diagnosis for leak', err);
+        if (!(err instanceof Error) || !('status' in err && err.status === 404)) {
+          console.error('Failed to load diagnosis for leak', err);
+        }
         setDiagnosis(null);
       } finally {
         setLoadingDiagnosis(false);
       }
     };
     fetchDiagnosis();
-  }, [selectedLeak?.id]);
+  }, [selectedLeakId]);
 
   const handleRunDetect = async () => {
     setDetecting(true);

@@ -23,6 +23,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.engine.analytics_engine import AnalyticsEngine
+from app.models.ads import AdPerformanceMetric
 from app.models.leak import DetectedLeak
 from app.models.product import Product
 from app.utils.statistics import calculate_two_proportion_z_test
@@ -71,8 +72,6 @@ class LeakDetector:
     ) -> List[DetectedLeak]:
         """Execute all 4 rules across the store catalog over the given date range."""
         product_rows = self.analytics.compute_product_metrics_table(start_date, end_date)
-        if not product_rows:
-            return []
 
         # Calculate store benchmark medians across eligible products (views >= min_sample)
         valid_atc_rates = [
@@ -118,7 +117,7 @@ class LeakDetector:
             pur_rate = float(row["purchase_rate"]) if row["purchase_rate"] is not None else 0.0
 
             # ── RULE 1: Low Add-to-Cart Rate vs Baseline ───────────────────────
-            if v >= self.config.min_sample_views:
+            if v >= self.config.min_sample_views and row["add_to_cart_rate"] is not None:
                 threshold = store_median_atc * self.config.low_atc_ratio_threshold
                 if atc_rate < threshold:
                     # Statistical test: observed vs benchmark
@@ -154,7 +153,8 @@ class LeakDetector:
                     flagged_leaks.append(leak)
 
             # ── RULE 2: Significant Decline in Add-to-Cart Rate ────────────────
-            if v >= self.config.min_sample_views and p.id in prior_rows:
+            if (v >= self.config.min_sample_views and p.id in prior_rows
+                    and row["add_to_cart_rate"] is not None):
                 prior = prior_rows[p.id]
                 prior_v = prior["views"]
                 prior_atc = float(prior["add_to_cart_rate"]) if prior["add_to_cart_rate"] is not None else 0.0
@@ -191,7 +191,7 @@ class LeakDetector:
                         flagged_leaks.append(leak)
 
             # ── RULE 3: High Add-to-Cart, Low Checkout Progression ──────────────
-            if a >= self.config.min_sample_atcs:
+            if a >= self.config.min_sample_atcs and row["checkout_rate"] is not None:
                 if chk_rate < self.config.low_checkout_progression_threshold:
                     dropoff_pct = 100.0 - chk_rate
                     severity = "high" if dropoff_pct >= 80 else "medium"
@@ -218,7 +218,7 @@ class LeakDetector:
                     flagged_leaks.append(leak)
 
             # ── RULE 4: Checkout Initiation, Low Purchase Completion ────────────
-            if c >= self.config.min_sample_checkouts:
+            if c >= self.config.min_sample_checkouts and row["purchase_rate"] is not None:
                 if pur_rate < self.config.low_purchase_completion_threshold:
                     payment_dropoff_pct = 100.0 - pur_rate
                     severity = "high" if payment_dropoff_pct >= 75 else "medium"
@@ -244,9 +244,319 @@ class LeakDetector:
                     )
                     flagged_leaks.append(leak)
 
-        if save_to_db and flagged_leaks:
-            for lk in flagged_leaks:
-                self.db.add(lk)
-            self.db.commit()
+        # GA4 and PostHog provide store-level funnel metrics, not reliable product
+        # mappings. Use those aggregates only when pixel product events are absent.
+        current_funnel = self.analytics.compute_funnel_breakdown(start_date, end_date)
+        device_segments = {
+            str(segment.segment_value).strip().lower(): segment
+            for segment in current_funnel.device_breakdown
+        }
+        mobile = device_segments.get("mobile")
+        desktop = device_segments.get("desktop")
+        if (
+            mobile
+            and desktop
+            and mobile.views >= 100
+            and desktop.views >= 100
+            and mobile.conversion_rate is not None
+            and desktop.conversion_rate is not None
+            and float(desktop.conversion_rate) > 0
+        ):
+            mobile_rate = float(mobile.conversion_rate)
+            desktop_rate = float(desktop.conversion_rate)
+            gap_pct = (desktop_rate - mobile_rate) / desktop_rate * 100
+            if gap_pct >= 30:
+                flagged_leaks.append(
+                    DetectedLeak(
+                        store_id=self.store_id,
+                        product_id=None,
+                        leak_type="device_conversion_gap",
+                        metric_affected="conversion_rate",
+                        observed_value=Decimal(str(round(mobile_rate, 2))),
+                        baseline_value=Decimal(str(round(desktop_rate, 2))),
+                        sample_size=mobile.views,
+                        period_start=start_date,
+                        period_end=end_date,
+                        severity="medium",
+                        confidence_score=Decimal("0.60"),
+                        evidence_quality="moderate",
+                        reason=(
+                            f"Mobile conversion was directionally {gap_pct:.1f}% below desktop "
+                            f"({mobile_rate:.2f}% from {mobile.views} views vs "
+                            f"{desktop_rate:.2f}% from {desktop.views} views); no statistical "
+                            "significance is claimed."
+                        ),
+                        status="new",
+                    )
+                )
 
-        return flagged_leaks
+        if current_funnel.data_source in {"ga4", "posthog"}:
+            prior_funnel = self.analytics.compute_funnel_breakdown(prior_start, prior_end)
+
+            def stage_counts(funnel: Any) -> dict[str, Any]:
+                return {stage.stage: stage for stage in funnel.stages}
+
+            current_stages = stage_counts(current_funnel)
+            prior_stages = stage_counts(prior_funnel)
+            current_views = current_stages.get("Product Views")
+            current_atcs = current_stages.get("Add to Cart")
+            current_checkouts = current_stages.get("Checkout Started")
+            current_purchases = current_stages.get("Purchases Completed")
+            prior_views = prior_stages.get("Product Views")
+            prior_atcs = prior_stages.get("Add to Cart")
+
+            if (
+                current_views
+                and current_atcs
+                and prior_views
+                and prior_atcs
+                and current_views.available
+                and current_atcs.available
+                and prior_views.available
+                and prior_atcs.available
+                and current_views.count >= self.config.min_sample_views
+                and prior_views.count >= self.config.min_sample_views
+                and current_atcs.count <= current_views.count
+                and prior_atcs.count <= prior_views.count
+            ):
+                observed_atc = current_atcs.count / current_views.count * 100
+                baseline_atc = prior_atcs.count / prior_views.count * 100
+                decline_pct = (
+                    (baseline_atc - observed_atc) / baseline_atc * 100
+                    if baseline_atc > 0
+                    else 0
+                )
+                if decline_pct >= self.config.atc_decline_pct_threshold:
+                    flagged_leaks.append(
+                        DetectedLeak(
+                            store_id=self.store_id,
+                            product_id=None,
+                            leak_type="atc_rate_decline",
+                            metric_affected="add_to_cart_rate",
+                            observed_value=Decimal(str(round(observed_atc, 2))),
+                            baseline_value=Decimal(str(round(baseline_atc, 2))),
+                            sample_size=current_views.count,
+                            period_start=start_date,
+                            period_end=end_date,
+                            severity="high" if decline_pct < 50 else "critical",
+                            confidence_score=Decimal("0.60"),
+                            evidence_quality="moderate",
+                            reason=(
+                                f"Storewide add-to-cart rate declined directionally by {decline_pct:.1f}% "
+                                f"from {baseline_atc:.2f}% to {observed_atc:.2f}% using "
+                                f"{current_funnel.data_source} aggregates; this is not a user-level "
+                                "statistical significance claim."
+                            ),
+                            status="new",
+                        )
+                    )
+
+            if (
+                current_atcs
+                and current_checkouts
+                and current_atcs.available
+                and current_checkouts.available
+                and current_atcs.count >= self.config.min_sample_atcs
+                and current_checkouts.count <= current_atcs.count
+            ):
+                checkout_rate = current_checkouts.count / current_atcs.count * 100
+                if checkout_rate < self.config.low_checkout_progression_threshold:
+                    flagged_leaks.append(
+                        DetectedLeak(
+                            store_id=self.store_id,
+                            product_id=None,
+                            leak_type="high_atc_low_checkout",
+                            metric_affected="checkout_rate",
+                            observed_value=Decimal(str(round(checkout_rate, 2))),
+                            baseline_value=Decimal(
+                                str(self.config.low_checkout_progression_threshold)
+                            ),
+                            sample_size=current_atcs.count,
+                            period_start=start_date,
+                            period_end=end_date,
+                            severity="high" if checkout_rate < 10 else "medium",
+                            confidence_score=Decimal("0.60"),
+                            evidence_quality="moderate",
+                            reason=(
+                                f"Storewide checkout progression was {checkout_rate:.2f}% "
+                                f"({current_checkouts.count} checkouts from {current_atcs.count} "
+                                f"add-to-cart events) in {current_funnel.data_source} data."
+                            ),
+                            status="new",
+                        )
+                    )
+
+            if (
+                current_checkouts
+                and current_purchases
+                and current_checkouts.available
+                and current_purchases.available
+                and current_checkouts.count >= self.config.min_sample_checkouts
+                and current_purchases.count <= current_checkouts.count
+            ):
+                purchase_rate = current_purchases.count / current_checkouts.count * 100
+                if purchase_rate < self.config.low_purchase_completion_threshold:
+                    flagged_leaks.append(
+                        DetectedLeak(
+                            store_id=self.store_id,
+                            product_id=None,
+                            leak_type="low_purchase_completion",
+                            metric_affected="purchase_rate",
+                            observed_value=Decimal(str(round(purchase_rate, 2))),
+                            baseline_value=Decimal(
+                                str(self.config.low_purchase_completion_threshold)
+                            ),
+                            sample_size=current_checkouts.count,
+                            period_start=start_date,
+                            period_end=end_date,
+                            severity="high" if purchase_rate < 25 else "medium",
+                            confidence_score=Decimal("0.60"),
+                            evidence_quality="moderate",
+                            reason=(
+                                f"Storewide checkout completion was {purchase_rate:.2f}% "
+                                f"({current_purchases.count} recorded purchases from "
+                                f"{current_checkouts.count} checkouts). Purchase and analytics "
+                                "sources remain separately attributed."
+                            ),
+                            status="new",
+                        )
+                    )
+
+        ad_prior_start = start_date - timedelta(days=(end_date - start_date).days + 1)
+        ad_prior_end = start_date - timedelta(days=1)
+        for provider in ("google_ads", "meta_ads"):
+            ad_rows = self.db.execute(
+                select(AdPerformanceMetric).where(
+                    AdPerformanceMetric.store_id == self.store_id,
+                    AdPerformanceMetric.provider == provider,
+                    AdPerformanceMetric.ad_id == "",
+                    AdPerformanceMetric.report_date >= ad_prior_start,
+                    AdPerformanceMetric.report_date <= end_date,
+                )
+            ).scalars().all()
+            prior_rows_for_provider = [
+                row for row in ad_rows if ad_prior_start <= row.report_date <= ad_prior_end
+            ]
+            current_rows_for_provider = [
+                row for row in ad_rows if start_date <= row.report_date <= end_date
+            ]
+
+            def summarize_ads(rows: list[AdPerformanceMetric]) -> dict[str, Any]:
+                groups: dict[tuple[str, str, str, str], list[AdPerformanceMetric]] = {}
+                for row in rows:
+                    key = (
+                        row.currency or "UNKNOWN",
+                        row.account_timezone or "UNKNOWN",
+                        row.attribution_window or "UNKNOWN",
+                        row.provider,
+                    )
+                    groups.setdefault(key, []).append(row)
+                if len(groups) != 1:
+                    return {}
+                grouped = next(iter(groups.values()))
+                if (
+                    not grouped
+                    or any(row.spend is None for row in grouped)
+                    or any(row.clicks is None for row in grouped)
+                    or any(row.attributed_conversions is None for row in grouped)
+                    or grouped[0].attribution_window in (None, "", "UNKNOWN")
+                ):
+                    return {}
+                return {
+                    "spend": sum((row.spend for row in grouped), start=Decimal("0")),
+                    "clicks": sum(int(row.clicks) for row in grouped),
+                    "conversions": sum(
+                        (row.attributed_conversions for row in grouped),
+                        start=Decimal("0"),
+                    ),
+                    "currency": grouped[0].currency,
+                    "attribution": grouped[0].attribution_window,
+                }
+
+            previous = summarize_ads(prior_rows_for_provider)
+            current = summarize_ads(current_rows_for_provider)
+            if (
+                not previous
+                or not current
+                or previous["clicks"] < 50
+                or current["clicks"] < 50
+                or previous["spend"] <= 0
+                or previous["conversions"] <= 0
+            ):
+                continue
+
+            spend_increase_pct = (
+                (current["spend"] - previous["spend"]) / previous["spend"] * 100
+            )
+            conversion_decline_pct = (
+                (previous["conversions"] - current["conversions"])
+                / previous["conversions"]
+                * 100
+            )
+            if spend_increase_pct < 25 or conversion_decline_pct < 25:
+                continue
+
+            flagged_leaks.append(
+                DetectedLeak(
+                    store_id=self.store_id,
+                    product_id=None,
+                    leak_type=f"{provider}_conversion_decline",
+                    metric_affected="platform_reported_conversions",
+                    observed_value=current["conversions"],
+                    baseline_value=previous["conversions"],
+                    sample_size=current["clicks"],
+                    period_start=start_date,
+                    period_end=end_date,
+                    severity="medium",
+                    confidence_score=Decimal("0.60"),
+                    evidence_quality="moderate",
+                    reason=(
+                        f"{provider} reported conversions declined by {conversion_decline_pct:.1f}% "
+                        f"while spend increased by {spend_increase_pct:.1f}% "
+                        f"({current['currency']}; attribution {current['attribution']}). "
+                        "These are platform-reported conversions, not verified Shopify purchases; "
+                        "no campaign-to-product mapping is inferred."
+                    ),
+                    status="new",
+                )
+            )
+
+        if not save_to_db or not flagged_leaks:
+            return flagged_leaks
+
+        existing_rows = self.db.execute(
+            # Match open leaks from any period: the window moves every day.
+            select(DetectedLeak)
+            .where(
+                DetectedLeak.store_id == self.store_id,
+                DetectedLeak.status.in_(["new", "reviewed"]),
+            )
+            .order_by(DetectedLeak.detected_at.desc())
+        ).scalars().all()
+        existing_by_identity = {}
+        for existing in existing_rows:
+            identity = (existing.product_id, existing.leak_type)
+            existing_by_identity.setdefault(identity, existing)
+
+        persisted: List[DetectedLeak] = []
+        for leak in flagged_leaks:
+            existing = existing_by_identity.get((leak.product_id, leak.leak_type))
+            if existing is None:
+                self.db.add(leak)
+                persisted.append(leak)
+                continue
+
+            existing.period_start = leak.period_start
+            existing.period_end = leak.period_end
+            existing.metric_affected = leak.metric_affected
+            existing.observed_value = leak.observed_value
+            existing.baseline_value = leak.baseline_value
+            existing.sample_size = leak.sample_size
+            existing.severity = leak.severity
+            existing.confidence_score = leak.confidence_score
+            existing.evidence_quality = leak.evidence_quality
+            existing.reason = leak.reason
+            persisted.append(existing)
+
+        self.db.commit()
+        return persisted

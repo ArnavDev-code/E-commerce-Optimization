@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { api } from '../api/client';
-import { Recommendation } from '../types';
+import { AppSuggestions } from '../components/AppSuggestions';
+import { Experiment, Recommendation } from '../types';
 import { formatCurrency } from '../utils/format';
 import {
   Lightbulb,
@@ -17,13 +18,23 @@ import {
 } from 'lucide-react';
 
 export const Recommendations: React.FC = () => {
+  const navigate = useNavigate();
   const [recommendations, setRecommendations] = useState<Recommendation[]>([]);
+  const [experimentResultCount, setExperimentResultCount] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [generating, setGenerating] = useState(false);
   const [priorityFilter, setPriorityFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
   const [stageFilter, setStageFilter] = useState('all');
+  const [categoryFilter, setCategoryFilter] = useState('all');
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [aiConsent, setAiConsent] = useState<boolean | null>(null);
+  const [geminiEnabled, setGeminiEnabled] = useState(false);
+  const [emptyState, setEmptyState] = useState<
+    'not_run' | 'insufficient_data' | 'no_leaks' | 'no_recommendations' | null
+  >('not_run');
+  const [savingConsent, setSavingConsent] = useState(false);
 
   // Note editing state
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
@@ -32,10 +43,24 @@ export const Recommendations: React.FC = () => {
   const fetchRecommendations = async () => {
     setLoading(true);
     try {
-      const data = await api.get<Recommendation[]>('/recommendations');
+      const [data, evaluation] = await Promise.all([
+        api.get<Recommendation[]>('/recommendations'),
+        api.get<{ status: string }>('/recommendations/evaluation-status'),
+      ]);
       setRecommendations(data);
+      setLoadError(null);
+      setEmptyState(
+        data.length
+          ? null
+          : evaluation.status === 'insufficient_data' ||
+              evaluation.status === 'no_leaks' ||
+              evaluation.status === 'no_recommendations'
+            ? evaluation.status
+            : 'not_run',
+      );
     } catch (err) {
       console.error('Failed to load recommendations', err);
+      setLoadError(err instanceof Error ? err.message : 'Failed to load recommendations');
     } finally {
       setLoading(false);
     }
@@ -43,17 +68,73 @@ export const Recommendations: React.FC = () => {
 
   useEffect(() => {
     fetchRecommendations();
+    api.get<{ ai_data_consent: boolean; gemini_enabled: boolean }>('/recommendations/consent')
+      .then((result) => {
+        setAiConsent(result.ai_data_consent);
+        setGeminiEnabled(result.gemini_enabled);
+      })
+      .catch((err) => console.error('Failed to load AI data consent', err));
+    api.get<Experiment[]>('/experiments')
+      .then((experiments) => {
+        setExperimentResultCount(
+          experiments.reduce((total, experiment) => total + (experiment.results?.length ?? 0), 0),
+        );
+      })
+      .catch((err) => console.error('Failed to load experiment results', err));
   }, []);
+
+  const handleConsentChange = async (consented: boolean) => {
+    setSavingConsent(true);
+    try {
+      const result = await api.put<{ ai_data_consent: boolean; gemini_enabled: boolean }>('/recommendations/consent', {
+        ai_data_consent: consented,
+      });
+      setAiConsent(result.ai_data_consent);
+      setGeminiEnabled(result.gemini_enabled);
+    } catch (err: any) {
+      alert(err.message || 'Failed to update AI data consent');
+    } finally {
+      setSavingConsent(false);
+    }
+  };
 
   const handleGenerate = async () => {
     setGenerating(true);
     try {
       const refreshed = await api.post<Recommendation[]>('/recommendations/generate', {});
       setRecommendations(refreshed);
+      if (refreshed.length) {
+        setEmptyState(null);
+      } else {
+        const evaluation = await api.get<{ status: string }>('/recommendations/evaluation-status');
+        setEmptyState(
+          evaluation.status === 'insufficient_data' ||
+            evaluation.status === 'no_leaks' ||
+            evaluation.status === 'no_recommendations'
+            ? evaluation.status
+            : 'not_run',
+        );
+      }
     } catch (err: any) {
       alert(err.message || 'Error generating recommendations');
     } finally {
       setGenerating(false);
+    }
+  };
+
+  const handleStartExperiment = async (recommendation: Recommendation) => {
+    try {
+      const experiment = await api.post<Experiment>('/experiments', {
+        recommendation_id: recommendation.id,
+      });
+      setRecommendations((prev) =>
+        prev.map((item) =>
+          item.id === recommendation.id ? { ...item, status: 'experiment_running' } : item,
+        ),
+      );
+      navigate('/experiments', { state: { experimentId: experiment.id } });
+    } catch (err: any) {
+      alert(err.message || 'Failed to start experiment');
     }
   };
 
@@ -99,16 +180,23 @@ export const Recommendations: React.FC = () => {
     if (stageFilter !== 'all' && r.target_stage.toLowerCase() !== stageFilter.toLowerCase()) {
       return false;
     }
+    if (categoryFilter !== 'all' && r.cro_category?.toLowerCase() !== categoryFilter) {
+      return false;
+    }
     return true;
   });
 
   // KPI calculations
   const highPriorityCount = recommendations.filter((r) => r.priority === 'high').length;
-  const acceptedCount = recommendations.filter((r) => r.status === 'accepted' || r.status === 'approved' || r.status === 'in_progress').length;
+  const acceptedCount = recommendations.filter((r) =>
+    ['accepted', 'approved', 'in_progress', 'experiment_running'].includes(r.status),
+  ).length;
+  const implementedCount = recommendations.filter((r) => r.status === 'implemented').length;
   const totalPotentialProfit = recommendations.reduce(
     (sum, r) => sum + (Number(r.potential_impact_estimate) || 0),
     0
   );
+  const hasProfitEstimate = recommendations.some((r) => r.potential_impact_estimate != null);
 
   return (
     <div className="space-y-6">
@@ -133,8 +221,39 @@ export const Recommendations: React.FC = () => {
         </button>
       </div>
 
+      <AppSuggestions />
+
+      <section className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-bold text-slate-900">Gemini data processing consent</h2>
+            <p className="text-xs text-slate-500 mt-1 max-w-3xl">
+              When enabled, diagnosis and recommendation generation may send aggregated funnel, inventory, margin,
+              and advertising metrics to Gemini. Product names are anonymized; customer details, raw events,
+              account identifiers, and credentials are excluded.
+              Without consent, the deterministic recommendation engine is used.
+            </p>
+            <p className="text-[11px] text-slate-500 mt-1">
+              {geminiEnabled
+                ? 'Gemini is configured on the backend.'
+                : 'Gemini is not enabled on the backend; generation uses deterministic recommendations.'}
+            </p>
+          </div>
+          <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 shrink-0">
+            <input
+              type="checkbox"
+              checked={aiConsent ?? false}
+              disabled={aiConsent === null || savingConsent}
+              onChange={(event) => handleConsentChange(event.target.checked)}
+              className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+            />
+            {savingConsent ? 'Saving…' : aiConsent ? 'Consent enabled' : 'Consent disabled'}
+          </label>
+        </div>
+      </section>
+
       {/* KPI Overview Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
         <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
           <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider block">
             Total Recommendations
@@ -157,13 +276,15 @@ export const Recommendations: React.FC = () => {
 
         <div className="bg-white p-4 rounded-xl border border-emerald-200/80 shadow-sm bg-emerald-50/20">
           <span className="text-xs font-semibold text-emerald-800 uppercase tracking-wider block">
-            Est. Monthly Profit Recovery
+            Modeled Profit Impact
           </span>
           <div className="flex items-baseline gap-2 mt-1">
             <span className="text-2xl font-extrabold text-emerald-600 font-mono">
-              {formatCurrency(totalPotentialProfit)}
+              {hasProfitEstimate ? formatCurrency(totalPotentialProfit) : 'Unavailable'}
             </span>
-            <span className="text-[11px] text-emerald-700">conservative estimate</span>
+            <span className="text-[11px] text-emerald-700">
+              {hasProfitEstimate ? 'deterministic estimate' : 'no validated recovery model'}
+            </span>
           </div>
         </div>
 
@@ -174,6 +295,24 @@ export const Recommendations: React.FC = () => {
           <div className="flex items-baseline gap-2 mt-1">
             <span className="text-2xl font-extrabold text-blue-700">{acceptedCount}</span>
             <span className="text-xs text-blue-600/80">in experiment pipeline</span>
+          </div>
+        </div>
+
+        <div className="bg-white p-4 rounded-xl border border-violet-200/80 shadow-sm bg-violet-50/20">
+          <span className="text-xs font-semibold text-violet-800 uppercase tracking-wider block">
+            Implemented Recommendations
+          </span>
+          <div className="flex items-baseline gap-2 mt-1">
+            <span className="text-2xl font-extrabold text-violet-700">{implementedCount}</span>
+          </div>
+        </div>
+
+        <div className="bg-white p-4 rounded-xl border border-cyan-200/80 shadow-sm bg-cyan-50/20">
+          <span className="text-xs font-semibold text-cyan-800 uppercase tracking-wider block">
+            Recorded Experiment Results
+          </span>
+          <div className="flex items-baseline gap-2 mt-1">
+            <span className="text-2xl font-extrabold text-cyan-700">{experimentResultCount}</span>
           </div>
         </div>
       </div>
@@ -210,6 +349,19 @@ export const Recommendations: React.FC = () => {
           </select>
 
           <select
+            value={categoryFilter}
+            onChange={(e) => setCategoryFilter(e.target.value)}
+            className="text-xs border border-slate-200 rounded-lg px-2.5 py-1.5 bg-slate-50 text-slate-700 focus:bg-white"
+          >
+            <option value="all">All CRO Categories</option>
+            <option value="product_page">Product-page CRO</option>
+            <option value="cart">Cart CRO</option>
+            <option value="checkout">Checkout CRO</option>
+            <option value="paid_acquisition">Paid acquisition CRO</option>
+            <option value="profitability">Profitability CRO</option>
+          </select>
+
+          <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
             className="text-xs border border-slate-200 rounded-lg px-2.5 py-1.5 bg-slate-50 text-slate-700 focus:bg-white"
@@ -218,8 +370,11 @@ export const Recommendations: React.FC = () => {
             <option value="new">New / Pending</option>
             <option value="accepted">Accepted / Approved</option>
             <option value="in_progress">In Progress</option>
+            <option value="experiment_running">Experiment Running</option>
+            <option value="implemented">Implemented</option>
             <option value="completed">Completed</option>
             <option value="rejected">Rejected</option>
+            <option value="archived">Archived</option>
           </select>
         </div>
 
@@ -234,24 +389,67 @@ export const Recommendations: React.FC = () => {
           <div className="bg-white p-12 text-center rounded-xl border border-slate-200 text-xs text-slate-400">
             Loading recommendations...
           </div>
-        ) : filtered.length === 0 ? (
+        ) : loadError ? (
+          <div className="bg-white p-12 text-center rounded-xl border border-rose-200 text-xs text-rose-700">
+            Could not load recommendations: {loadError}
+          </div>
+        ) : recommendations.length === 0 ? (
           <div className="bg-white p-12 text-center rounded-xl border border-slate-200 space-y-3">
             <Lightbulb className="w-8 h-8 text-slate-300 mx-auto" />
-            <p className="text-xs text-slate-500">
-              No recommendations match the selected filters.
+            <p className="text-sm font-semibold text-slate-700">
+              {emptyState === 'no_leaks'
+                ? 'No significant leaks were detected in the evaluated period.'
+                : emptyState === 'insufficient_data'
+                ? 'There is not enough recent product traffic to evaluate leaks reliably.'
+                : emptyState === 'no_recommendations'
+                ? 'Leaks were detected, but no recommendation candidates were produced.'
+                : 'Store evaluation has not been run yet.'}
             </p>
+            <p className="text-xs text-slate-500">
+              {emptyState === 'insufficient_data'
+                ? 'Connect and sync analytics data, then evaluate again after the minimum sample thresholds are met.'
+                : emptyState === 'no_leaks'
+                ? 'The evaluation uses available merchant data and does not create recommendations without evidence.'
+                : 'Regeneration evaluates recent store data first, then creates recommendations only for detected leaks.'}
+            </p>
+            {!aiConsent && (
+              <p className="text-xs text-slate-500">
+                Gemini consent is disabled; recommendations remain deterministic.
+              </p>
+            )}
             <button
               onClick={handleGenerate}
+              disabled={generating}
               className="text-xs text-blue-600 font-semibold hover:underline"
             >
-              Click here to evaluate store leaks and generate recommendations.
+              Evaluate store data and generate recommendations
             </button>
+          </div>
+        ) : filtered.length === 0 ? (
+          <div className="bg-white p-12 text-center rounded-xl border border-slate-200 text-xs text-slate-500">
+            No recommendations match the selected filters.
           </div>
         ) : (
           filtered.map((rec) => {
             const isExpanded = expandedId === rec.id;
             const score = rec.priority_score ? Number(rec.priority_score) : 50;
             const breakdown = rec.priority_breakdown;
+            const experimentSpec = rec.experiment_spec ?? {};
+            const verifiedObservations = Array.isArray(experimentSpec.verified_observations)
+              ? experimentSpec.verified_observations.filter((item): item is string => typeof item === 'string')
+              : [];
+            const potentialExplanations = Array.isArray(experimentSpec.potential_explanations)
+              ? experimentSpec.potential_explanations.filter((item): item is string => typeof item === 'string')
+              : [];
+            const evidenceItems = Array.isArray(rec.supporting_evidence?.evidence_items)
+              ? rec.supporting_evidence.evidence_items as Array<Record<string, unknown>>
+              : [];
+            const secondaryKpis = Array.isArray(experimentSpec.secondary_kpis)
+              ? experimentSpec.secondary_kpis.filter((item): item is string => typeof item === 'string')
+              : [];
+            const implementationSteps = Array.isArray(experimentSpec.implementation_steps)
+              ? experimentSpec.implementation_steps.filter((item): item is string => typeof item === 'string')
+              : [];
 
             return (
               <div
@@ -282,6 +480,14 @@ export const Recommendations: React.FC = () => {
                         <span className="text-[10px] font-bold uppercase tracking-wider bg-slate-100 text-slate-600 px-2.5 py-1 rounded-full border border-slate-200">
                           {rec.target_stage.replace(/_/g, ' ')}
                         </span>
+                        <span className="text-[10px] font-bold uppercase tracking-wider bg-emerald-50 text-emerald-700 px-2.5 py-1 rounded-full border border-emerald-200">
+                          {rec.confidence_level} confidence
+                        </span>
+                        {rec.cro_category && (
+                          <span className="text-[10px] font-bold uppercase tracking-wider bg-indigo-50 text-indigo-700 px-2.5 py-1 rounded-full border border-indigo-200">
+                            {rec.cro_category.replace(/_/g, ' ')}
+                          </span>
+                        )}
 
                         {/* Status Badge */}
                         <span
@@ -330,14 +536,11 @@ export const Recommendations: React.FC = () => {
                       ) : (
                         <div className="sm:text-right bg-amber-50 border border-amber-200 rounded px-2.5 py-1">
                           <span className="text-[10px] font-semibold text-amber-800 block">
-                            Profit estimate unavailable
+                            No validated profit estimate
                           </span>
-                          <Link
-                            to="/products"
-                            className="text-[10px] text-blue-600 hover:underline font-medium"
-                          >
-                            Set COGS in Products tab &rarr;
-                          </Link>
+                          <span className="text-[10px] text-amber-700">
+                            A measured recovery model is required; COGS alone is not enough.
+                          </span>
                         </div>
                       )}
 
@@ -362,23 +565,42 @@ export const Recommendations: React.FC = () => {
                           </>
                         )}
 
-                        {rec.status === 'accepted' && (
+                        {(rec.status === 'accepted' || rec.status === 'in_progress') && (
                           <button
-                            onClick={() => handleStatusUpdate(rec.id, 'in_progress')}
+                            onClick={() => handleStartExperiment(rec)}
                             className="inline-flex items-center gap-1 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold px-3 py-1.5 rounded-lg transition"
                           >
                             <Clock className="w-3.5 h-3.5" />
-                            <span>Mark In Progress</span>
+                            <span>Start Experiment</span>
                           </button>
                         )}
 
-                        {rec.status === 'in_progress' && (
+                        {rec.status === 'experiment_running' && (
                           <button
-                            onClick={() => handleStatusUpdate(rec.id, 'completed')}
+                            onClick={() => navigate('/experiments')}
+                            className="inline-flex items-center gap-1 bg-blue-50 text-blue-700 text-xs font-semibold px-3 py-1.5 rounded-lg transition"
+                          >
+                            <Clock className="w-3.5 h-3.5" />
+                            <span>View Experiment</span>
+                          </button>
+                        )}
+
+                        {(rec.status === 'in_progress' || rec.status === 'experiment_running') && (
+                          <button
+                            onClick={() => handleStatusUpdate(rec.id, 'implemented')}
                             className="inline-flex items-center gap-1 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold px-3 py-1.5 rounded-lg transition"
                           >
                             <CheckCircle2 className="w-3.5 h-3.5" />
-                            <span>Mark Completed</span>
+                            <span>Mark Implemented</span>
+                          </button>
+                        )}
+
+                        {rec.status === 'implemented' && (
+                          <button
+                            onClick={() => handleStatusUpdate(rec.id, 'archived')}
+                            className="inline-flex items-center gap-1 bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-semibold px-3 py-1.5 rounded-lg transition"
+                          >
+                            Archive
                           </button>
                         )}
 
@@ -418,6 +640,94 @@ export const Recommendations: React.FC = () => {
                 {/* Expanded Scoring Breakdown and Diagnostics */}
                 {isExpanded && (
                   <div className="border-t border-slate-100 bg-slate-50/50 p-5 space-y-5">
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                      <div className="bg-white p-4 rounded-lg border border-emerald-200">
+                        <h4 className="text-xs font-bold uppercase tracking-wider text-emerald-800 mb-2">
+                          Verified observations
+                        </h4>
+                        {verifiedObservations.length > 0 ? (
+                          <ul className="list-disc pl-4 space-y-1 text-xs text-slate-700">
+                            {verifiedObservations.map((observation, index) => <li key={index}>{observation}</li>)}
+                          </ul>
+                        ) : (
+                          <p className="text-xs text-slate-500">See the source evidence below; no additional facts were supplied.</p>
+                        )}
+                      </div>
+                      <div className="bg-white p-4 rounded-lg border border-amber-200">
+                        <h4 className="text-xs font-bold uppercase tracking-wider text-amber-800 mb-2">
+                          Hypotheses requiring validation
+                        </h4>
+                        {potentialExplanations.length > 0 ? (
+                          <ul className="list-disc pl-4 space-y-1 text-xs text-slate-700">
+                            {potentialExplanations.map((hypothesis, index) => <li key={index}>{hypothesis}</li>)}
+                          </ul>
+                        ) : (
+                          <p className="text-xs text-slate-500">No hypotheses were recorded.</p>
+                        )}
+                      </div>
+                    </div>
+
+                    {evidenceItems.length > 0 && (
+                      <div className="bg-white p-4 rounded-lg border border-slate-200">
+                        <h4 className="text-xs font-bold uppercase tracking-wider text-slate-800 mb-2">
+                          Evidence and source attribution
+                        </h4>
+                        <div className="space-y-2">
+                          {evidenceItems.map((item, index) => (
+                            <div key={String(item.evidence_id ?? index)} className="text-xs text-slate-700">
+                              <span className="font-semibold">{String(item.metric_name ?? 'Metric')}</span>
+                              {': '}{String(item.observed_value ?? 'Unavailable')}
+                              {' · '}{String(item.source_provider ?? 'source unavailable')}
+                              {item.baseline_value != null && <> · baseline {String(item.baseline_value)}</>}
+                              {item.reporting_period != null && <> · {String(item.reporting_period)}</>}
+                            </div>
+                          ))}
+                        </div>
+                        {rec.evidence_refs && rec.evidence_refs.length > 0 && (
+                          <p className="text-[10px] text-slate-500 mt-2">
+                            Referenced evidence: {rec.evidence_refs.join(', ')}
+                          </p>
+                        )}
+                      </div>
+                    )}
+
+                    {(typeof experimentSpec.control_experience === 'string' ||
+                      typeof experimentSpec.treatment_experience === 'string') && (
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        <div className="bg-white p-3 rounded-lg border border-slate-200 text-xs">
+                          <strong className="block text-slate-800 mb-1">Control experience</strong>
+                          {String(experimentSpec.control_experience || 'Not specified')}
+                        </div>
+                        <div className="bg-white p-3 rounded-lg border border-blue-200 text-xs">
+                          <strong className="block text-blue-800 mb-1">Treatment experience</strong>
+                          {String(experimentSpec.treatment_experience || 'Not specified')}
+                        </div>
+                      </div>
+                    )}
+
+                    {(implementationSteps.length > 0 || secondaryKpis.length > 0) && (
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+                        {implementationSteps.length > 0 && (
+                          <div>
+                            <strong className="block text-slate-800 mb-1">Implementation steps</strong>
+                            <ol className="list-decimal pl-4 space-y-1 text-slate-600">
+                              {implementationSteps.map((step, index) => <li key={index}>{step}</li>)}
+                            </ol>
+                          </div>
+                        )}
+                        <div>
+                          <strong className="block text-slate-800 mb-1">Measurement</strong>
+                          <p className="text-slate-600">Primary KPI: {rec.metric_to_monitor}</p>
+                          {secondaryKpis.length > 0 && (
+                            <p className="text-slate-600 mt-1">Secondary KPIs: {secondaryKpis.join(', ')}</p>
+                          )}
+                          {typeof experimentSpec.measurement_guidance === 'string' && (
+                            <p className="text-slate-600 mt-1">{experimentSpec.measurement_guidance}</p>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
                     {/* Multi-Factor Score Breakdown Bars */}
                     {breakdown && (
                       <div className="space-y-3">
@@ -478,7 +788,10 @@ export const Recommendations: React.FC = () => {
                               />
                             </div>
                             <span className="text-[10px] text-slate-400 mt-1 block">
-                              Stock: {breakdown.inventory_units} units ({breakdown.cogs_provided ? 'COGS verified' : 'COGS pending'})
+                              {breakdown.inventory_units == null
+                                ? 'Inventory unavailable'
+                                : `Stock: ${breakdown.inventory_units} units`}
+                              {' · '}{breakdown.cogs_provided ? 'COGS verified' : 'COGS pending'}
                             </span>
                           </div>
 

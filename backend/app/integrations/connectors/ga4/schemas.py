@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import List, Optional
 from uuid import UUID
 
@@ -55,3 +55,12 @@ class GA4SyncResponse(BaseModel):
     records_synced: int = 0
     message: str
     error: Optional[str] = None
+
+
+class GA4SyncRequest(BaseModel):
+    """Historical or incremental date range to synchronize from GA4."""
+
+    days: int = Field(default=30, ge=1, le=365)
+    start_date: Optional[date] = None
+    end_date: Optional[date] = None
+    incremental: bool = False

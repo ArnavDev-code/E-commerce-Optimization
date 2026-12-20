@@ -41,14 +41,18 @@ def build_event_lookup(custom_mapping: Optional[Dict[str, str]] = None) -> Dict[
 
 def _parse_event_date(raw_ts: Any) -> date:
     if isinstance(raw_ts, datetime):
-        return raw_ts.date()
-    if isinstance(raw_ts, str):
-        cleaned = raw_ts.replace("Z", "+00:00")
+        parsed = raw_ts
+    elif isinstance(raw_ts, str):
         try:
-            return datetime.fromisoformat(cleaned).date()
-        except ValueError:
-            pass
-    return datetime.now(timezone.utc).date()
+            parsed = datetime.fromisoformat(raw_ts.replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise ValueError(f"Invalid PostHog event timestamp: {raw_ts!r}") from exc
+    else:
+        raise ValueError("PostHog event timestamp is missing or invalid.")
+
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc).date()
 
 
 def _extract_device(props: Dict[str, Any]) -> str:
@@ -162,13 +166,18 @@ def _parse_hogql_date(val: Any) -> date:
     if isinstance(val, date) and not isinstance(val, datetime):
         return val
     if isinstance(val, datetime):
-        return val.date()
-    if isinstance(val, str):
+        parsed = val
+    elif isinstance(val, str):
         try:
             return date.fromisoformat(val[:10])
-        except ValueError:
-            pass
-    return datetime.now(timezone.utc).date()
+        except ValueError as exc:
+            raise ValueError(f"Invalid PostHog report date: {val!r}") from exc
+    else:
+        raise ValueError("PostHog report date is missing or invalid.")
+
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc).date()
 
 
 def _rows_to_dicts(payload: Dict[str, Any]) -> List[Dict[str, Any]]:

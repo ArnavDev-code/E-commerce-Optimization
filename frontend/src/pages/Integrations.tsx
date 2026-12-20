@@ -3,6 +3,9 @@ import { useSearchParams } from 'react-router-dom';
 import { api } from '../api/client';
 import { ConnectedStore, GA4ConnectionStatus, GA4PropertiesResponse, GA4AccountSummary } from '../types';
 import { PostHogIntegrationCard } from '../components/integrations/PostHogIntegrationCard';
+import { AdsIntegrationCard } from '../components/integrations/AdsIntegrationCard';
+import { PixelTrackingCard } from '../components/integrations/PixelTrackingCard';
+import { StoreAppsCard } from '../components/integrations/StoreAppsCard';
 import {
   Plug,
   Store,
@@ -136,7 +139,7 @@ const GA4PropertySelectorModal: React.FC<PropertySelectorProps> = ({
 
 // ── GA4 Integration Card ──────────────────────────────────────────────────────
 
-const GA4IntegrationCard: React.FC = () => {
+export const GA4IntegrationCard: React.FC = () => {
   const [status, setStatus] = useState<GA4ConnectionStatus | null>(null);
   const [loadingStatus, setLoadingStatus] = useState(true);
   const [connecting, setConnecting] = useState(false);
@@ -212,10 +215,20 @@ const GA4IntegrationCard: React.FC = () => {
     setGa4Error(null);
     setGa4Success(null);
     try {
-      const res = await api.post<{ success: boolean; records_synced: number; message: string }>(
+      const res = await api.post<{
+        success: boolean;
+        records_synced: number;
+        message: string;
+        error?: string | null;
+      }>(
         '/integrations/ga4/sync',
         {}
       );
+      if (!res.success) {
+        setGa4Error(res.error || res.message || 'GA4 synchronization failed.');
+        await fetchStatus();
+        return;
+      }
       setGa4Success(`Synced ${res.records_synced.toLocaleString()} GA4 metric records successfully.`);
       await fetchStatus();
     } catch (err: any) {
@@ -355,7 +368,7 @@ const GA4IntegrationCard: React.FC = () => {
         </div>
       )}
       {ga4Error && (
-        <div className="mx-5 mt-4 p-3 bg-rose-50 border border-rose-200 rounded-lg flex items-center gap-2 text-xs text-rose-800 font-medium">
+        <div role="alert" className="mx-5 mt-4 p-3 bg-rose-50 border border-rose-200 rounded-lg flex items-center gap-2 text-xs text-rose-800 font-medium">
           <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
           {ga4Error}
         </div>
@@ -459,6 +472,11 @@ export const Integrations: React.FC = () => {
         setSuccessMsg('Shopify store connected successfully! Initial synchronization is underway.');
       }
     }
+    if (statusParam === 'google_ads_connected') {
+      setSuccessMsg('Google Ads credentials validated. Select an accessible customer account below.');
+    } else if (statusParam === 'meta_ads_connected') {
+      setSuccessMsg('Meta Ads credentials validated. Select an accessible ad account below.');
+    }
     const errParam = searchParams.get('error');
     if (errParam) {
       setError(`OAuth error: ${errParam}`);
@@ -488,7 +506,10 @@ export const Integrations: React.FC = () => {
     setError(null);
     setSuccessMsg(null);
     try {
-      await api.post('/shopify/sync', {});
+      const result = await api.post<{ status: string; message?: string }>('/shopify/sync', {});
+      if (result.status !== 'success') {
+        throw new Error(result.message || 'Shopify synchronization did not complete successfully.');
+      }
       setSuccessMsg('Store catalog, inventory, and orders synchronized successfully.');
       await fetchStatus();
     } catch (err: any) {
@@ -521,7 +542,7 @@ export const Integrations: React.FC = () => {
           Store &amp; Analytics Integrations
         </h1>
         <p className="text-sm text-slate-500 mt-1">
-          Connect your Shopify store and Google Analytics 4 for live telemetry and revenue intelligence.
+          Connect Shopify, optional analytics sources, and read-only advertising accounts for revenue intelligence.
         </p>
       </div>
 
@@ -744,8 +765,25 @@ export const Integrations: React.FC = () => {
       {/* ── GA4 Integration Card ─────────────────────────────────────────── */}
       <GA4IntegrationCard />
 
+      {/* ── First-party storefront tracking ──────────────────────────────── */}
+      <PixelTrackingCard />
+
+      <StoreAppsCard />
+
       {/* ── PostHog Integration Card ─────────────────────────────────────── */}
       <PostHogIntegrationCard />
+
+      {/* ── Advertising Integrations ─────────────────────────────────────── */}
+      <AdsIntegrationCard
+        provider="google_ads"
+        title="Google Ads"
+        description="Import read-only daily campaign performance. Platform-attributed conversions remain separate from Shopify orders."
+      />
+      <AdsIntegrationCard
+        provider="meta_ads"
+        title="Meta Ads"
+        description="Import read-only Facebook and Instagram campaign performance with Meta attribution kept separate from Shopify orders."
+      />
 
       {/* ── Web Pixels (Planned) ─────────────────────────────────────────── */}
       <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-3 opacity-80">
