@@ -1,8 +1,13 @@
 # One image for a hosted demo: builds the web app, then serves it from the API.
-FROM node:20-alpine AS web
+# Debian-based image on purpose: Alpine's small thread stack makes Rollup's
+# native parser fail with "Code is nested too deeply".
+FROM node:20-slim AS web
 WORKDIR /web
 COPY frontend/package*.json ./
 RUN npm ci
+# The lock file was made on Windows and can omit this platform's Rollup binary.
+RUN npm ls @rollup/rollup-linux-x64-gnu >/dev/null 2>&1 \
+    || npm install --no-save @rollup/rollup-linux-x64-gnu@$(node -p "require('rollup/package.json').version")
 COPY frontend/ ./
 RUN npm run build
 
