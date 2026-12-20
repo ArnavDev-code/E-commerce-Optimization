@@ -19,6 +19,16 @@ for p in env_paths:
         break
 
 
+def _normalize_database_url(url: str) -> str:
+    """Hosting providers hand out ``postgres://``; SQLAlchemy 2 needs ``postgresql://``."""
+    return "postgresql://" + url[len("postgres://"):] if url.startswith("postgres://") else url
+
+
+def _render_url() -> str:
+    """Public address Render assigns to this service, if running there."""
+    return os.getenv("RENDER_EXTERNAL_URL", "").rstrip("/")
+
+
 class Settings(BaseModel):
     """Central configuration for FunnelLeak AI."""
 
@@ -28,8 +38,8 @@ class Settings(BaseModel):
 
     # ── Database ──────────────────────────────────────────────────────────
     DATABASE_URL: str = Field(
-        default_factory=lambda: os.getenv(
-            "DATABASE_URL", "sqlite:///./funnelleak.db"
+        default_factory=lambda: _normalize_database_url(
+            os.getenv("DATABASE_URL", "sqlite:///./funnelleak.db")
         )
     )
 
@@ -56,11 +66,16 @@ class Settings(BaseModel):
     )
     # Address storefront browsers use to reach this API (needs public HTTPS).
     PUBLIC_API_URL: str = Field(
-        default_factory=lambda: os.getenv("PUBLIC_API_URL", "http://localhost:8000")
+        default_factory=lambda: os.getenv("PUBLIC_API_URL") or _render_url() or "http://localhost:8000"
     )
     CORS_ORIGINS: str = Field(
-        default_factory=lambda: os.getenv("CORS_ORIGINS", "http://localhost:5173,http://localhost:3000")
+        default_factory=lambda: os.getenv("CORS_ORIGINS")
+        or _render_url()
+        or "http://localhost:5173,http://localhost:3000"
     )
+    # Folder holding the built frontend. When it exists the API also serves the
+    # web app, so one service and one address is enough for a hosted demo.
+    STATIC_DIR: str = Field(default_factory=lambda: os.getenv("STATIC_DIR", ""))
 
     # ── Shopify ───────────────────────────────────────────────────────────
     SHOPIFY_API_KEY: str = Field(
@@ -72,7 +87,7 @@ class Settings(BaseModel):
     SHOPIFY_SCOPES: str = Field(
         default_factory=lambda: os.getenv(
             "SHOPIFY_SCOPES",
-            "read_products,read_orders,read_inventory,read_locations",
+            "read_products,read_orders,read_inventory,read_locations,write_pixels,read_customer_events",
         )
     )
     SHOPIFY_API_VERSION: str = Field(
@@ -82,7 +97,7 @@ class Settings(BaseModel):
         default_factory=lambda: os.getenv("SHOPIFY_REDIRECT_URI", "http://localhost:8000/api/shopify/oauth/callback")
     )
     FRONTEND_URL: str = Field(
-        default_factory=lambda: os.getenv("FRONTEND_URL", "http://localhost:5173")
+        default_factory=lambda: os.getenv("FRONTEND_URL") or _render_url() or "http://localhost:5173"
     )
 
     # ── Google Analytics 4 ────────────────────────────────────────────────

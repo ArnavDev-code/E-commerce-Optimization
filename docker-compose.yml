@@ -33,7 +33,7 @@ services:
       SHOPIFY_API_KEY: ${SHOPIFY_API_KEY:-}
       SHOPIFY_API_SECRET: ${SHOPIFY_API_SECRET:-}
       SHOPIFY_REDIRECT_URI: ${SHOPIFY_REDIRECT_URI:-http://localhost:8000/api/shopify/oauth/callback}
-      SHOPIFY_SCOPES: ${SHOPIFY_SCOPES:-read_products,read_orders,read_inventory,read_locations}
+      SHOPIFY_SCOPES: ${SHOPIFY_SCOPES:-read_products,read_orders,read_inventory,read_locations,write_pixels,read_customer_events}
       SHOPIFY_API_VERSION: ${SHOPIFY_API_VERSION:-2026-10}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}

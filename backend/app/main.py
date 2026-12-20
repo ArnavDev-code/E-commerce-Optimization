@@ -7,6 +7,8 @@ import logging
 from contextlib import asynccontextmanager
 from typing import AsyncGenerator
 
+from pathlib import Path
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -15,6 +17,7 @@ from app.auto_sync import auto_sync_loop
 from app.config import get_settings
 from app.database import SessionLocal
 from app.demo.seed_data import seed_demo_data
+from app.web import mount_web_app
 
 logging.basicConfig(
     level=logging.INFO,
@@ -75,12 +78,14 @@ app.add_middleware(
 app.include_router(api_router)
 
 
-@app.get("/", tags=["System"])
-def root_status() -> dict[str, str]:
-    """Root status endpoint."""
-    return {
-        "app": "FunnelLeak AI API",
-        "version": "0.1.0",
-        "docs": "/docs",
-        "demo_mode": str(settings.DEMO_MODE),
-    }
+if not (settings.STATIC_DIR and mount_web_app(app, Path(settings.STATIC_DIR))):
+
+    @app.get("/", tags=["System"])
+    def root_status() -> dict[str, str]:
+        """Root status endpoint."""
+        return {
+            "app": "FunnelLeak AI API",
+            "version": "0.1.0",
+            "docs": "/docs",
+            "demo_mode": str(settings.DEMO_MODE),
+        }

@@ -17,7 +17,6 @@ import {
   Trash2,
   ArrowRight,
   Database,
-  Radio,
   ExternalLink,
   ChevronDown,
   ChevronRight,
@@ -784,25 +783,6 @@ export const Integrations: React.FC = () => {
         title="Meta Ads"
         description="Import read-only Facebook and Instagram campaign performance with Meta attribution kept separate from Shopify orders."
       />
-
-      {/* ── Web Pixels (Planned) ─────────────────────────────────────────── */}
-      <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-3 opacity-80">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 bg-purple-50 text-purple-600 rounded-lg border border-purple-200">
-              <Radio className="w-5 h-5" />
-            </div>
-            <h3 className="text-sm font-bold text-slate-900">Shopify Web Pixel Extension</h3>
-          </div>
-          <span className="text-[10px] font-bold uppercase bg-slate-100 text-slate-500 px-2 py-0.5 rounded-full border border-slate-200">
-            Coming Soon
-          </span>
-        </div>
-        <p className="text-xs text-slate-500 leading-relaxed">
-          Privacy-first client-side event tracking across the customer journey: Product Views, Add-to-Cart events,
-          Cart Drawer views, and Checkout progression — directly from your storefront.
-        </p>
-      </div>
 
       {/* ── Shopify Connect Modal ─────────────────────────────────────────── */}
       {showConnectModal && (

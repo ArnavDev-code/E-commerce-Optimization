@@ -58,8 +58,10 @@ FunnelLeak AI requests the following OAuth scopes:
 | `read_orders`        | Analyze order history to calculate conversion rates and revenue        |
 | `read_inventory`     | Read inventory item quantities at each location                        |
 | `read_locations`     | Read location records used to group inventory quantities                |
+| `write_pixels`       | Switch on the FunnelLeak tracking pixel for the shop (one click)        |
+| `read_customer_events` | Required by Shopify alongside `write_pixels` for web pixels          |
 
-These are **read-only** scopes. FunnelLeak AI never modifies your store data.
+The product, order and inventory scopes are **read-only**; FunnelLeak AI never modifies that data. `write_pixels` only lets FunnelLeak switch on its own tracking pixel. See `extensions/funnelleak-pixel/README.md` for the one-time release of that pixel.
 
 The order sync requests only non-identifying order and line-item fields, but Shopify classifies order data as protected customer data. For a development-store app, request **Customer data** (Level 1) under the app's **Settings → Access requests → Protected customer data** and complete the data-protection details. FunnelLeak does not request customer names, email, phone, or address fields. The default sync covers the latest 60 days; `read_all_orders` is only needed if you later request older order history and Shopify grants that access.
 
@@ -72,7 +74,7 @@ Add the following to your `.env` file (copy from `.env.example` if you haven't a
 ```env
 SHOPIFY_API_KEY=your_api_key_here
 SHOPIFY_API_SECRET=your_api_secret_key_here
-SHOPIFY_SCOPES=read_products,read_orders,read_inventory,read_locations
+SHOPIFY_SCOPES=read_products,read_orders,read_inventory,read_locations,write_pixels,read_customer_events
 SHOPIFY_API_VERSION=2026-10
 SHOPIFY_REDIRECT_URI=http://localhost:8000/api/shopify/oauth/callback
 ```

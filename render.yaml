@@ -1,0 +1,28 @@
+# Temporary hosted demo on Render: one web service plus a free Postgres database.
+# Render > New > Blueprint > pick this repository.
+databases:
+  - name: funnelleak-db
+    plan: free
+    databaseName: funnelleak
+    user: funnelleak
+
+services:
+  - type: web
+    name: funnelleak
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    envVars:
+      - key: APP_ENV
+        value: staging
+      - key: DEMO_MODE
+        value: "true"
+      - key: LLM_PROVIDER
+        value: fallback
+      - key: SECRET_KEY
+        generateValue: true
+      - key: DATABASE_URL
+        fromDatabase:
+          name: funnelleak-db
+          property: connectionString

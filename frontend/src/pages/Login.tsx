@@ -1,7 +1,17 @@
 import React, { useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useNavigate } from 'react-router-dom';
-import { Flame, Sparkles, ArrowRight, Lock, Mail, AlertCircle } from 'lucide-react';
+import { ArrowRight, AlertCircle } from 'lucide-react';
+import { BrandMark } from '../components/common/BrandMark';
+
+const POINTS = [
+  { figure: '3 sources', text: 'Shopify orders, storefront events and your analytics tools, read together.' },
+  { figure: 'Ranked', text: 'Every leak is priced in revenue, so the biggest one is always first.' },
+  { figure: 'Specific', text: 'Recommendations name the product, the step and the change to try.' },
+];
+
+const inputClass =
+  'w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 transition focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/30';
 
 export const Login: React.FC = () => {
   const { login, loginDemo, register } = useAuth();
@@ -47,137 +57,126 @@ export const Login: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-slate-900 flex flex-col justify-center items-center p-4">
-      <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl p-8 border border-slate-800/10">
-        {/* Brand */}
-        <div className="flex flex-col items-center mb-8">
-          <div className="p-3 bg-gradient-to-tr from-blue-600 to-indigo-600 rounded-xl text-white shadow-lg shadow-blue-500/30 mb-3">
-            <Flame className="w-8 h-8 text-amber-300 fill-amber-300" />
-          </div>
-          <h1 className="text-2xl font-black text-slate-900 tracking-tight">FunnelLeak AI</h1>
-          <p className="text-xs text-slate-500 font-medium mt-1">Shopify Revenue Recovery Intelligence</p>
+    <div className="min-h-screen bg-slate-50 lg:grid lg:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)]">
+      <section className="relative hidden overflow-hidden bg-slate-900 p-12 text-slate-200 lg:flex lg:flex-col lg:justify-between">
+        <div className="flex items-center gap-3">
+          <BrandMark className="h-10 w-10" />
+          <span className="font-display text-xl font-semibold tracking-tight text-white">FunnelLeak AI</span>
         </div>
 
-        {/* Demo Fast-Track Card */}
-        <div className="mb-6 p-4 rounded-xl bg-gradient-to-r from-blue-50 to-indigo-50 border border-blue-200">
-          <div className="flex items-start gap-3">
-            <div className="p-2 bg-blue-600 rounded-lg text-white shrink-0 mt-0.5">
-              <Sparkles className="w-4 h-4" />
-            </div>
-            <div>
-              <h3 className="text-xs font-bold text-blue-950 uppercase tracking-wider">Explore Instant Demo Store</h3>
-              <p className="text-xs text-slate-600 mt-1 leading-relaxed">
-                Test 24 products, simulated Web Pixel events, and 4 verified conversion leaks with no Shopify credentials needed.
-              </p>
-              <button
-                type="button"
-                onClick={handleDemoClick}
-                disabled={loading}
-                className="mt-3 w-full bg-blue-600 hover:bg-blue-700 text-white font-semibold py-2 px-3 rounded-lg text-xs flex items-center justify-center gap-2 shadow-sm transition"
-              >
-                Launch Demo Mode Now
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
+        <div className="max-w-lg">
+          <h1 className="font-display text-[44px] font-semibold leading-[1.05] text-white">
+            Find the revenue your store is losing, and the fix for each leak.
+          </h1>
+          <ul className="mt-10 space-y-6">
+            {POINTS.map((point) => (
+              <li key={point.figure} className="flex gap-5">
+                <span className="w-24 shrink-0 font-display text-lg font-semibold text-blue-300">{point.figure}</span>
+                <span className="text-sm leading-relaxed text-slate-300">{point.text}</span>
+              </li>
+            ))}
+          </ul>
         </div>
 
-        <div className="relative my-6">
-          <div className="absolute inset-0 flex items-center">
-            <div className="w-full border-t border-slate-200"></div>
-          </div>
-          <div className="relative flex justify-center text-xs uppercase">
-            <span className="bg-white px-3 text-slate-400 font-medium">Or Merchant Sign In</span>
-          </div>
-        </div>
+        <svg
+          viewBox="0 0 400 120"
+          className="pointer-events-none absolute -bottom-2 -right-10 w-[420px] opacity-60"
+          fill="none"
+          aria-hidden
+        >
+          <path d="M0 20h400L330 70v30l-60 14V70L200 20" stroke="#6f7bfb" strokeOpacity=".35" strokeWidth="2" />
+          <circle cx="300" cy="104" r="5" fill="#6f7bfb" />
+        </svg>
+        <p className="text-xs text-slate-500">Built for Shopify merchants.</p>
+      </section>
 
-        {error && (
-          <div className="mb-4 p-3 bg-rose-50 border border-rose-200 text-rose-700 text-xs rounded-lg flex items-center gap-2">
-            <AlertCircle className="w-4 h-4 shrink-0" />
-            <span>{error}</span>
+      <main className="flex min-h-screen items-center justify-center px-5 py-10 lg:min-h-0">
+        <div className="w-full max-w-[400px]">
+          <div className="mb-8 flex items-center gap-3 lg:hidden">
+            <BrandMark className="h-9 w-9" />
+            <span className="font-display text-lg font-semibold tracking-tight text-slate-900">FunnelLeak AI</span>
           </div>
-        )}
 
-        <form onSubmit={handleSubmit} className="space-y-4">
-          {isRegistering && (
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Store / Brand Name</label>
-              <input
-                type="text"
-                required
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="Lumina Botanicals"
-                className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition"
-              />
+          <h2 className="font-display text-[28px] font-semibold text-slate-900">
+            {isRegistering ? 'Create your account' : 'Welcome back'}
+          </h2>
+          <p className="mt-1.5 text-sm text-slate-500">
+            {isRegistering ? 'Connect your Shopify store after you sign up.' : 'Sign in to see where your store is leaking revenue.'}
+          </p>
+
+          {error && (
+            <div role="alert" className="mt-6 flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>{error}</span>
             </div>
           )}
 
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">Email Address</label>
-            <div className="relative">
-              <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
-              <input
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="merchant@yourstore.com"
-                className="w-full pl-9 pr-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition"
-              />
+          <form onSubmit={handleSubmit} className="mt-6 space-y-4">
+            {isRegistering && (
+              <div>
+                <label htmlFor="name" className="mb-1.5 block text-[13px] font-medium text-slate-700">
+                  Store or brand name
+                </label>
+                <input id="name" type="text" required value={name} onChange={(e) => setName(e.target.value)}
+                  placeholder="Lumina Botanicals" className={inputClass} />
+              </div>
+            )}
+            <div>
+              <label htmlFor="email" className="mb-1.5 block text-[13px] font-medium text-slate-700">
+                Email
+              </label>
+              <input id="email" type="email" required autoComplete="email" value={email}
+                onChange={(e) => setEmail(e.target.value)} placeholder="you@yourstore.com" className={inputClass} />
             </div>
-          </div>
+            <div>
+              <label htmlFor="password" className="mb-1.5 block text-[13px] font-medium text-slate-700">
+                Password
+              </label>
+              <input id="password" type="password" required value={password}
+                autoComplete={isRegistering ? 'new-password' : 'current-password'}
+                onChange={(e) => setPassword(e.target.value)} placeholder="At least 8 characters" className={inputClass} />
+            </div>
 
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">Password</label>
-            <div className="relative">
-              <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
-              <input
-                type="password"
-                required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••"
-                className="w-full pl-9 pr-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition"
-              />
-            </div>
+            <button
+              type="submit"
+              disabled={loading}
+              className="flex w-full items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-slate-800 disabled:opacity-60"
+            >
+              {loading ? 'Signing in…' : isRegistering ? 'Create account' : 'Sign in'}
+            </button>
+          </form>
+
+          <div className="my-6 flex items-center gap-3 text-xs text-slate-400">
+            <span className="h-px flex-1 bg-slate-200" />
+            or
+            <span className="h-px flex-1 bg-slate-200" />
           </div>
 
           <button
-            type="submit"
+            type="button"
+            onClick={handleDemoClick}
             disabled={loading}
-            className="w-full bg-slate-900 hover:bg-slate-800 text-white font-semibold py-2.5 px-4 rounded-lg text-sm transition shadow-sm"
+            className="group flex w-full items-center justify-between rounded-lg border border-slate-300 bg-white px-4 py-3 text-left transition hover:border-blue-400 hover:shadow-sm disabled:opacity-60"
           >
-            {loading ? 'Authenticating...' : isRegistering ? 'Create Merchant Account' : 'Sign In to Store'}
+            <span>
+              <span className="block text-sm font-semibold text-slate-900">Explore the demo store</span>
+              <span className="block text-xs text-slate-500">24 products and 4 conversion leaks. No Shopify needed.</span>
+            </span>
+            <ArrowRight className="h-4 w-4 shrink-0 text-slate-400 transition group-hover:translate-x-0.5 group-hover:text-blue-600" />
           </button>
-        </form>
 
-        <div className="mt-6 text-center text-xs text-slate-500">
-          {isRegistering ? (
-            <>
-              Already have an account?{' '}
-              <button
-                type="button"
-                onClick={() => setIsRegistering(false)}
-                className="text-blue-600 hover:underline font-semibold"
-              >
-                Sign in
-              </button>
-            </>
-          ) : (
-            <>
-              New to FunnelLeak AI?{' '}
-              <button
-                type="button"
-                onClick={() => setIsRegistering(true)}
-                className="text-blue-600 hover:underline font-semibold"
-              >
-                Create an account
-              </button>
-            </>
-          )}
+          <p className="mt-8 text-center text-sm text-slate-500">
+            {isRegistering ? 'Already have an account? ' : 'New to FunnelLeak AI? '}
+            <button
+              type="button"
+              onClick={() => setIsRegistering(!isRegistering)}
+              className="font-semibold text-blue-600 hover:underline"
+            >
+              {isRegistering ? 'Sign in' : 'Create an account'}
+            </button>
+          </p>
         </div>
-      </div>
+      </main>
     </div>
   );
 };

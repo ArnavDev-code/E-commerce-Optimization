@@ -26,6 +26,9 @@ from app.config import get_settings
 from app.database import get_db
 from app.models.event import StorefrontEvent
 from app.models.store import ConnectedStore
+from app.shopify.client import ShopifyApiError
+from app.shopify.pixel_install import PixelInstallError, install_web_pixel, missing_scopes
+from app.shopify.tokens import create_store_graphql_client
 
 router = APIRouter(prefix="/pixel", tags=["Storefront Tracking"])
 
@@ -225,6 +228,42 @@ for (const name of ["checkout_started", "checkout_completed"]) {
 """
 
 
+def _publicly_reachable(base: str) -> bool:
+    return base.startswith("https://") and urlsplit(base).hostname not in ("localhost", "127.0.0.1")
+
+
+@router.post("/install")
+def install_pixel(
+    store: ConnectedStore = Depends(get_current_store),
+    db: Session = Depends(get_db),
+) -> dict[str, str]:
+    """Switch the FunnelLeak pixel on for this shop. No code to paste."""
+    base = get_settings().PUBLIC_API_URL.rstrip("/")
+    if not _publicly_reachable(base):
+        raise HTTPException(
+            status_code=400,
+            detail="Tracking needs a public HTTPS address. Set PUBLIC_API_URL first.",
+        )
+    if not store.access_token_encrypted:
+        raise HTTPException(status_code=400, detail="Connect Shopify first.")
+    missing = missing_scopes(store.scopes)
+    if missing:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Reconnect Shopify to grant: {', '.join(missing)}.",
+        )
+    try:
+        pixel_id = install_web_pixel(
+            create_store_graphql_client(db, store),
+            {"key": make_pixel_key(store.id), "endpoint": f"{base}/api/pixel/events"},
+        )
+    except PixelInstallError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+    except ShopifyApiError as exc:
+        raise HTTPException(status_code=502, detail=f"Shopify error: {exc}")
+    return {"status": "installed", "pixel_id": pixel_id}
+
+
 @router.get("/config")
 def pixel_config(
     store: ConnectedStore = Depends(get_current_store),
@@ -239,11 +278,13 @@ def pixel_config(
             StorefrontEvent.received_at >= datetime.now(timezone.utc) - timedelta(days=1),
         )
     ).one()
-    host = urlsplit(base).hostname
+    missing = missing_scopes(store.scopes)
     return {
         "shop_domain": store.shop_domain,
         "endpoint": endpoint,
-        "publicly_reachable": base.startswith("https://") and host not in ("localhost", "127.0.0.1"),
+        "publicly_reachable": _publicly_reachable(base),
+        "can_install": bool(store.access_token_encrypted) and not missing,
+        "missing_scopes": missing,
         "events_last_24h": count,
         "last_received_at": last,
         "snippet": _SNIPPET.replace("__ENDPOINT__", json.dumps(endpoint)).replace(
