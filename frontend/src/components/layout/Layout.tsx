@@ -4,6 +4,7 @@ import { X } from 'lucide-react';
 import { Sidebar } from './Sidebar';
 import { Header } from './Header';
 import { DemoBanner } from '../common/DemoBanner';
+import { EmailVerifyBanner } from '../common/EmailVerifyBanner';
 
 export const Layout: React.FC = () => {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -48,6 +49,7 @@ export const Layout: React.FC = () => {
 
       <div className="flex min-w-0 flex-1 flex-col">
         <DemoBanner />
+        <EmailVerifyBanner />
         <Header onOpenMenu={() => setMenuOpen(true)} />
         <main className="mx-auto w-full max-w-[1280px] flex-1 px-4 py-6 md:px-8 md:py-8">
           <Outlet />

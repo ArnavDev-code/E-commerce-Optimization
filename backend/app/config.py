@@ -77,6 +77,17 @@ class Settings(BaseModel):
     # web app, so one service and one address is enough for a hosted demo.
     STATIC_DIR: str = Field(default_factory=lambda: os.getenv("STATIC_DIR", ""))
 
+    # ── Outgoing email (password reset, email verification) ───────────────
+    # Without SMTP_HOST and SMTP_FROM the app sends no email and hides those flows.
+    SMTP_HOST: str = Field(default_factory=lambda: os.getenv("SMTP_HOST", "").strip())
+    SMTP_PORT: int = Field(default_factory=lambda: int(os.getenv("SMTP_PORT", "587")))
+    SMTP_USERNAME: str = Field(default_factory=lambda: os.getenv("SMTP_USERNAME", ""))
+    SMTP_PASSWORD: str = Field(default_factory=lambda: os.getenv("SMTP_PASSWORD", ""))
+    SMTP_FROM: str = Field(default_factory=lambda: os.getenv("SMTP_FROM", "").strip())
+    SMTP_STARTTLS: bool = Field(
+        default_factory=lambda: os.getenv("SMTP_STARTTLS", "true").lower() in ("true", "1", "yes")
+    )
+
     # ── Shopify ───────────────────────────────────────────────────────────
     SHOPIFY_API_KEY: str = Field(
         default_factory=lambda: os.getenv("SHOPIFY_API_KEY", "")

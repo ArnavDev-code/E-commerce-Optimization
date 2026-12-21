@@ -38,6 +38,7 @@ from app.schemas.shopify import (
     ShopifySyncResponse,
     SyncLogResponse,
 )
+from app.account import erase_store_data, new_store_placeholder
 from app.shopify.oauth import build_authorization_url, exchange_code_for_token
 from app.shopify.sync import ShopifySynchronizer
 from app.shopify.tokens import create_store_graphql_client
@@ -111,6 +112,22 @@ def authorize_store(
     auth_url = build_authorization_url(normalized_shop, state)
 
     return ShopifyAuthorizeResponse(authorization_url=auth_url, shop=normalized_shop)
+
+
+@router.get("/install")
+def shopify_install_entry(request: Request, shop: str = Query(...), hmac: str = Query(...)):
+    """App URL Shopify opens when a merchant installs or launches the app from Shopify.
+
+    Shopify signs the request; once verified, the merchant is sent to the sign-in /
+    connect screen with the shop prefilled, so they never retype the domain.
+    """
+    if not verify_shopify_hmac(dict(request.query_params), settings.SHOPIFY_API_SECRET):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid HMAC signature from Shopify")
+    try:
+        normalized_shop = normalize_shop_domain(shop)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    return RedirectResponse(url=f"{settings.FRONTEND_URL}/connect?shop={normalized_shop}")
 
 
 @router.get("/oauth/callback")
@@ -410,7 +427,7 @@ async def compliance_shop_redact(
     x_shopify_hmac_sha256: Annotated[Optional[str], Header()] = None,
     x_shopify_shop_domain: Annotated[Optional[str], Header()] = None,
 ):
-    """Mandatory compliance webhook: shop/redact (erases store credentials upon uninstall)."""
+    """Mandatory compliance webhook: shop/redact (erases everything stored for the shop)."""
     raw_body = await request.body()
     if not x_shopify_hmac_sha256 or not verify_shopify_webhook_hmac(
         raw_body, x_shopify_hmac_sha256, settings.SHOPIFY_API_SECRET
@@ -423,13 +440,16 @@ async def compliance_shop_redact(
             select(ConnectedStore).where(ConnectedStore.shop_domain == shop.strip().lower())
         ).scalar_one_or_none()
         if store:
-            store.is_active = False
-            store.access_token_encrypted = None
-            store.refresh_token_encrypted = None
-            store.access_token_expires_at = None
-            store.refresh_token_expires_at = None
-            store.uninstalled_at = datetime.now(timezone.utc)
+            merchant = store.merchant
+            erase_store_data(db, store)
+            # Keep the merchant's login usable: they get a fresh, unconnected store.
+            if merchant is not None:
+                remaining = db.execute(
+                    select(ConnectedStore.id).where(ConnectedStore.merchant_id == merchant.id).limit(1)
+                ).first()
+                if remaining is None:
+                    new_store_placeholder(db, merchant)
             db.commit()
-            logger.info("Compliance webhook: shop/redact scrubbed credentials for %s", shop)
+            logger.info("Compliance webhook: shop/redact erased all data for %s", shop)
 
     return {"status": "ok"}

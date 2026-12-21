@@ -12,8 +12,10 @@ from app.models.sync import SyncLog
 from app.models.webhook import WebhookDelivery
 from app.models.connection import DataSourceConnection
 from app.models.ads import AdPerformanceMetric
+from app.models.account_token import AccountToken
 
 __all__ = [
+    "AccountToken",
     "Merchant",
     "ConnectedStore",
     "Product",

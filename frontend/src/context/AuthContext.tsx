@@ -11,6 +11,7 @@ interface AuthContextType {
   loginDemo: () => Promise<void>;
   register: (email: string, password: string, name?: string) => Promise<void>;
   logout: () => void;
+  setMerchantProfile: (merchant: Merchant) => void;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -39,6 +40,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         .catch(() => logout());
     }
   }, [token, merchant, logout]);
+
+  const setMerchantProfile = useCallback((data: Merchant) => {
+    setMerchant(data);
+    localStorage.setItem('funnelleak_merchant', JSON.stringify(data));
+  }, []);
 
   const handleAuthSuccess = (data: AuthResponse) => {
     setToken(data.access_token);
@@ -73,6 +79,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         loginDemo,
         register,
         logout,
+        setMerchantProfile,
       }}
     >
       {children}

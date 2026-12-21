@@ -28,13 +28,29 @@ This guide walks you through connecting FunnelLeak AI to your Shopify store. If 
 2. Click **Create app**
 3. Select **Create app manually**
 4. Enter the app name: `FunnelLeak AI` (or any name you prefer)
-5. Set the **App URL** to your app's frontend or embedded-app URL as required by
-   your Shopify app configuration.
+5. Set the **App URL** to your API's install entry:
+   ```
+   https://<your-domain>/api/shopify/install
+   ```
+   Shopify opens this when a merchant installs or launches the app. It verifies
+   Shopify's signature and sends the merchant to FunnelLeak's sign-in, then
+   straight into the Shopify authorization for that shop. (Locally, use
+   `http://localhost:8000/api/shopify/install`.)
 6. Set **Allowed redirection URL(s)**:
    ```
    http://localhost:8000/api/shopify/oauth/callback
    ```
-7. Click **Create app**
+7. Under **Compliance webhooks** (required before an App Store listing), set:
+   | Topic | URL |
+   |---|---|
+   | Customer data request | `https://<your-domain>/api/shopify/compliance/customers/data_request` |
+   | Customer data erasure | `https://<your-domain>/api/shopify/compliance/customers/redact` |
+   | Shop data erasure | `https://<your-domain>/api/shopify/compliance/shop/redact` |
+
+   FunnelLeak stores no customer personal data, so the two customer callbacks
+   only verify the signature and acknowledge. The shop callback (sent about 48
+   hours after an uninstall) erases the store and everything imported for it.
+8. Click **Create app**
 
 ---
 

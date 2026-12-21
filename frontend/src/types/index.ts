@@ -7,7 +7,13 @@ export interface Merchant {
   email: string;
   name?: string | null;
   is_demo: boolean;
+  email_verified_at?: string | null;
   created_at: string;
+}
+
+export interface AuthOptions {
+  demo_mode: boolean;
+  email_enabled: boolean;
 }
 
 export interface AuthResponse {

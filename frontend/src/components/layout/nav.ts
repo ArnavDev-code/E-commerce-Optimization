@@ -5,6 +5,7 @@ import {
   Lightbulb,
   FlaskConical,
   Plug,
+  Settings as SettingsIcon,
   type LucideIcon,
 } from 'lucide-react';
 
@@ -39,6 +40,10 @@ export const NAV_GROUPS: NavGroup[] = [
   {
     title: 'Connect',
     items: [{ label: 'Integrations', to: '/integrations', icon: Plug, blurb: 'Shopify, analytics, ads and store apps' }],
+  },
+  {
+    title: 'Account',
+    items: [{ label: 'Settings', to: '/settings', icon: SettingsIcon, blurb: 'Profile, password and your data' }],
   },
 ];
 

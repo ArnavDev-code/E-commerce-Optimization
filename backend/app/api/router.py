@@ -8,6 +8,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.api.auth import router as auth_router
+from app.api.account import router as account_router
 from app.api.analytics import router as analytics_router
 from app.api.products import router as products_router
 from app.api.leaks import router as leaks_router
@@ -31,6 +32,7 @@ api_router = APIRouter(prefix="/api")
 
 # Active Routers
 api_router.include_router(auth_router)
+api_router.include_router(account_router)
 api_router.include_router(analytics_router)
 api_router.include_router(products_router)
 api_router.include_router(leaks_router)

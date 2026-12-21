@@ -1,6 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { api } from '../api/client';
+import { AuthOptions } from '../types';
 import { ArrowRight, AlertCircle } from 'lucide-react';
 import { BrandMark } from '../components/common/BrandMark';
 
@@ -16,6 +18,18 @@ const inputClass =
 export const Login: React.FC = () => {
   const { login, loginDemo, register } = useAuth();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  // Only follow links that stay inside the app.
+  const requested = searchParams.get('next') ?? '';
+  const destination = requested.startsWith('/') && !requested.startsWith('//') ? requested : '/';
+  const [emailEnabled, setEmailEnabled] = useState(false);
+
+  useEffect(() => {
+    api
+      .get<AuthOptions>('/auth/options')
+      .then((options) => setEmailEnabled(options.email_enabled))
+      .catch(() => setEmailEnabled(false));
+  }, []);
 
   const [isRegistering, setIsRegistering] = useState(false);
   const [email, setEmail] = useState('');
@@ -35,7 +49,7 @@ export const Login: React.FC = () => {
       } else {
         await login(email, password);
       }
-      navigate('/');
+      navigate(destination);
     } catch (err: any) {
       setError(err.message || 'Authentication failed. Please check credentials.');
     } finally {
@@ -134,7 +148,13 @@ export const Login: React.FC = () => {
               </label>
               <input id="password" type="password" required value={password}
                 autoComplete={isRegistering ? 'new-password' : 'current-password'}
-                onChange={(e) => setPassword(e.target.value)} placeholder="At least 8 characters" className={inputClass} />
+                onChange={(e) => setPassword(e.target.value)} minLength={isRegistering ? 8 : undefined}
+                placeholder="At least 8 characters" className={inputClass} />
+              {!isRegistering && emailEnabled && (
+                <Link to="/forgot-password" className="mt-1.5 inline-block text-xs font-medium text-blue-600 hover:underline">
+                  Forgot your password?
+                </Link>
+              )}
             </div>
 
             <button
@@ -145,6 +165,14 @@ export const Login: React.FC = () => {
               {loading ? 'Signing in…' : isRegistering ? 'Create account' : 'Sign in'}
             </button>
           </form>
+
+          {isRegistering && (
+            <p className="mt-3 text-xs text-slate-500">
+              By creating an account you agree to the{' '}
+              <Link to="/terms" className="font-medium text-blue-600 hover:underline">Terms</Link> and{' '}
+              <Link to="/privacy" className="font-medium text-blue-600 hover:underline">Privacy Policy</Link>.
+            </p>
+          )}
 
           <div className="my-6 flex items-center gap-3 text-xs text-slate-400">
             <span className="h-px flex-1 bg-slate-200" />

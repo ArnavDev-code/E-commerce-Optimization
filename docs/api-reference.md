@@ -17,6 +17,25 @@ authoritative schema.
 | `POST` | `/auth/login` | Authenticate a merchant |
 | `POST` | `/auth/demo` | Start a demo session |
 | `GET` | `/auth/me` | Read the authenticated merchant profile |
+| `GET` | `/auth/options` | Public: whether this server can send email (`email_enabled`) |
+| `POST` | `/auth/forgot-password` | Email a one-hour reset link (same answer for unknown emails; `503` if email is not set up) |
+| `POST` | `/auth/reset-password` | Set a new password with an emailed token (single use) |
+| `POST` | `/auth/verify-email` | Confirm an email address with an emailed token |
+| `POST` | `/auth/resend-verification` | Send a fresh confirmation email |
+
+Passwords are at least 8 characters. Reset and confirmation tokens are random,
+single use, stored only as hashes, and expire after 1 hour and 24 hours.
+
+## Account settings
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| `PATCH` | `/account/profile` | Change the display name |
+| `POST` | `/account/change-password` | Change password (needs the current one) |
+| `GET` | `/account/export` | Download a JSON copy of the account and imported data (no credentials) |
+| `POST` | `/account/delete` | Permanently erase the account and all store data (needs password and email) |
+
+The shared demo account is read-only for these endpoints.
 
 `GET /health` runs a lightweight database query. It returns `200` with
 `status: "healthy"` and `database: "connected"` when the database is reachable,

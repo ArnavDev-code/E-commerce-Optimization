@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Link } from 'react-router-dom';
+import { GetStarted } from '../components/onboarding/GetStarted';
 import {
   ResponsiveContainer,
   AreaChart,
@@ -204,9 +205,6 @@ export const Dashboard: React.FC = () => {
   const atcDelta = formatDelta(kpis.add_to_cart_rate);
   const chkDelta = formatDelta(kpis.checkout_completion_rate);
   const gpDelta = formatDelta(kpis.gross_profit);
-
-  const hasAnyCommerceData =
-    Number(kpis.total_orders.value || 0) > 0 || products.length > 0;
 
   const trendChartData = trends.map((pt) => ({
     ...pt,
@@ -545,28 +543,8 @@ export const Dashboard: React.FC = () => {
         )}
       </section>
 
-      {/* Empty Live Store Notice */}
-      {!data.is_demo && !hasAnyCommerceData && (
-        <div
-          className="bg-blue-50 border border-blue-200 rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-          data-testid="dashboard-empty-state"
-        >
-          <div>
-            <h2 className="text-sm font-bold text-blue-900">
-              No store commerce data synced yet
-            </h2>
-            <p className="text-xs text-blue-700 mt-1">
-              Connect your Shopify store and optional GA4 or PostHog analytics source to populate real orders, funnel dropoffs, and product intelligence.
-            </p>
-          </div>
-          <Link
-            to="/integrations"
-            className="inline-flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold px-4 py-2 rounded-lg shrink-0"
-          >
-            Configure Integrations <ArrowRight className="w-3.5 h-3.5" />
-          </Link>
-        </div>
-      )}
+      {/* First-run guide (hidden for the demo and once everything is done) */}
+      <GetStarted data={data} />
 
       {/* KPI Cards Grid (8 real metrics) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">

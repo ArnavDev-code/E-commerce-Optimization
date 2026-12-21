@@ -206,7 +206,7 @@ describe('Dashboard', () => {
     });
   });
 
-  it('renders empty live store onboarding banner when no commerce data exists', async () => {
+  it('shows the getting-started guide when a live store has no commerce data', async () => {
     (api.get as any).mockImplementation((path: string) =>
       Promise.resolve(path.startsWith('/analytics/ads')
         ? MOCK_ADS
@@ -219,6 +219,9 @@ describe('Dashboard', () => {
               sessions: { value: null, previous_value: null, change_pct: null, available: false, source: 'shopify' },
             },
             products: [],
+            top_recommendations: [],
+            data_coverage: { ...MOCK_DASHBOARD.data_coverage, available_sources: [] },
+            integrations: [],
             leak_summary: {
               total_leaks: 0,
               severity_breakdown: { critical: 0, high: 0, medium: 0, low: 0 },
@@ -234,7 +237,7 @@ describe('Dashboard', () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByTestId('dashboard-empty-state')).toBeInTheDocument();
+      expect(screen.getByRole('region', { name: 'Getting started' })).toBeInTheDocument();
     });
   });
 
