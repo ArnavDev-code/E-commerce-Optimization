@@ -393,6 +393,30 @@ export interface PostHogSyncResponse {
   error?: string | null;
 }
 
+export interface MixpanelConnectionStatus {
+  is_connected: boolean;
+  connection_status: 'connected' | 'disconnected' | 'error' | string;
+  auth_type: string;
+  region?: string | null;
+  provider_endpoint?: string | null;
+  provider_property_id?: string | null;
+  provider_property_name?: string | null;
+  service_account_username?: string | null;
+  last_validated_at?: string | null;
+  last_sync_at?: string | null;
+  last_sync_error?: string | null;
+  event_mapping?: Record<string, string> | null;
+  tracked_stages?: string[] | null;
+}
+
+export interface MixpanelSyncResponse {
+  success: boolean;
+  records_synced: number;
+  events_processed: number;
+  message: string;
+  error?: string | null;
+}
+
 export interface DataCoverage {
   analytics_source: string;
   commerce_source: string;

@@ -296,6 +296,7 @@ export const Dashboard: React.FC = () => {
             <option value="auto">Source: Auto ({data.data_source.toUpperCase()})</option>
             <option value="ga4">GA4 Behavioral</option>
             <option value="posthog">PostHog Behavioral</option>
+            <option value="mixpanel">Mixpanel Behavioral</option>
             <option value="shopify">Shopify Commerce Only</option>
           </select>
 

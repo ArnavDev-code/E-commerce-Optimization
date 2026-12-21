@@ -261,34 +261,36 @@ class EvidenceBuilder:
         else:
             missing.append("ga4_traffic_telemetry")
 
-        # 5. PostHog Aggregated Signals
-        ph_rows = self.db.execute(
-            select(ExternalAnalyticsMetric).where(
-                ExternalAnalyticsMetric.store_id == self.store_id,
-                ExternalAnalyticsMetric.provider == "posthog",
-                ExternalAnalyticsMetric.dimension_type == "overall",
-                ExternalAnalyticsMetric.report_date >= leak.period_start,
-                ExternalAnalyticsMetric.report_date <= leak.period_end,
-            )
-        ).scalars().all()
-        if ph_rows:
-            for metric, evidence_id in (
-                ("product_views", "EV-PH-VIEWS"),
-                ("add_to_carts", "EV-PH-ATC"),
-                ("checkouts", "EV-PH-CHECKOUTS"),
-                ("purchases", "EV-PH-PURCHASES"),
-                ("sessions", "EV-PH-SESSIONS"),
+        # 5. PostHog / Mixpanel Aggregated Signals
+        for ext_provider, ev_prefix in (("posthog", "EV-PH"), ("mixpanel", "EV-MP")):
+            ph_rows = self.db.execute(
+                select(ExternalAnalyticsMetric).where(
+                    ExternalAnalyticsMetric.store_id == self.store_id,
+                    ExternalAnalyticsMetric.provider == ext_provider,
+                    ExternalAnalyticsMetric.dimension_type == "overall",
+                    ExternalAnalyticsMetric.report_date >= leak.period_start,
+                    ExternalAnalyticsMetric.report_date <= leak.period_end,
+                )
+            ).scalars().all()
+            if not ph_rows:
+                continue
+            for metric, suffix in (
+                ("product_views", "VIEWS"),
+                ("add_to_carts", "ATC"),
+                ("checkouts", "CHECKOUTS"),
+                ("purchases", "PURCHASES"),
+                ("sessions", "SESSIONS"),
             ):
                 observed = [getattr(row, metric) for row in ph_rows if getattr(row, metric) is not None]
                 if observed:
                     total = sum(int(value) for value in observed)
                     items.append(
                         EvidenceItem(
-                            evidence_id=evidence_id,
-                            metric_name=f"posthog_{metric}",
+                            evidence_id=f"{ev_prefix}-{suffix}",
+                            metric_name=f"{ext_provider}_{metric}",
                             observed_value=str(total),
                             reporting_period=period_str,
-                            source_provider="posthog",
+                            source_provider=ext_provider,
                             sample_size=total if metric != "sessions" else None,
                             available=True,
                             confidence="high",

@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { api } from '../api/client';
 import { ConnectedStore, GA4ConnectionStatus, GA4PropertiesResponse, GA4AccountSummary } from '../types';
 import { PostHogIntegrationCard } from '../components/integrations/PostHogIntegrationCard';
+import { MixpanelIntegrationCard } from '../components/integrations/MixpanelIntegrationCard';
 import { AdsIntegrationCard } from '../components/integrations/AdsIntegrationCard';
 import { PixelTrackingCard } from '../components/integrations/PixelTrackingCard';
 import { StoreAppsCard } from '../components/integrations/StoreAppsCard';
@@ -771,6 +772,9 @@ export const Integrations: React.FC = () => {
 
       {/* ── PostHog Integration Card ─────────────────────────────────────── */}
       <PostHogIntegrationCard />
+
+      {/* ── Mixpanel Integration Card ────────────────────────────────────── */}
+      <MixpanelIntegrationCard />
 
       {/* ── Advertising Integrations ─────────────────────────────────────── */}
       <AdsIntegrationCard

@@ -138,6 +138,30 @@ rest; do not send them to the frontend build configuration.
 PostHog sync accepts the same `days`, custom `start_date`/`end_date`, and
 `incremental` request fields as GA4.
 
+## Mixpanel
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| `POST` | `/integrations/mixpanel/connect` | Validate a read-only Service Account against a project and save it encrypted |
+| `GET` | `/integrations/mixpanel/status` | Read connection status and the funnel stages found |
+| `POST` | `/integrations/mixpanel/sync` | Sync daily funnel event counts (overall and by `utm_source`) |
+| `POST` | `/integrations/mixpanel/disconnect` | Clear the Mixpanel connection |
+
+`connect` takes `service_account_username`, `service_account_secret`,
+`project_id` (digits), `region` (`us`, `eu` or `in`), and optionally
+`project_name` and `event_mapping` (`{stage: event name}`). The region picks
+one of Mixpanel's fixed hosts; free-text URLs are never accepted. The secret is
+encrypted at rest and never returned.
+
+Sync accepts `days` (1-90), custom `start_date`/`end_date` (at most 90 days) and
+`incremental`. It reads the project's event names, maps the common ones
+(`Product Viewed`, `Product Added`, `Checkout Started`, `Order Completed`,
+`$mp_web_page_view` and similar) to funnel stages, and stores per-day counts.
+Stages with no matching event stay unavailable rather than zero, and sessions
+are not reported because Mixpanel event counts do not include them. Mixpanel's
+Query API allows about 60 queries an hour; one sync uses roughly two per tracked
+event plus one.
+
 ## Google Ads
 
 | Method | Endpoint | Purpose |

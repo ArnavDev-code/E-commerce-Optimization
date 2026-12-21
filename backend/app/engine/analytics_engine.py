@@ -47,12 +47,42 @@ from app.schemas.analytics import (
 )
 
 
+# Product analytics tools that store daily behavior in ExternalAnalyticsMetric.
+EXTERNAL_BEHAVIOR_PROVIDERS = ("posthog", "mixpanel")
+
+
 class AnalyticsEngine:
     """Calculates e-commerce conversion funnels, financial efficiency, and segmentations."""
 
     def __init__(self, db: Session, store_id: uuid.UUID):
         self.db = db
         self.store_id = store_id
+
+    def _external_rows(
+        self,
+        start_date: date,
+        end_date: date,
+        data_source: Optional[str] = None,
+        overall_only: bool = True,
+    ) -> tuple[Optional[str], List[ExternalAnalyticsMetric]]:
+        """Rows from the requested product-analytics provider, else the first with data."""
+        candidates = (
+            (data_source,) if data_source in EXTERNAL_BEHAVIOR_PROVIDERS
+            else EXTERNAL_BEHAVIOR_PROVIDERS
+        )
+        for provider in candidates:
+            stmt = select(ExternalAnalyticsMetric).where(
+                ExternalAnalyticsMetric.store_id == self.store_id,
+                ExternalAnalyticsMetric.provider == provider,
+                ExternalAnalyticsMetric.report_date >= start_date,
+                ExternalAnalyticsMetric.report_date <= end_date,
+            )
+            if overall_only:
+                stmt = stmt.where(ExternalAnalyticsMetric.dimension_type == "overall")
+            rows = list(self.db.execute(stmt).scalars().all())
+            if rows:
+                return provider, rows
+        return None, []
 
     def compute_overview_kpis(
         self, start_date: date, end_date: date, data_source: Optional[str] = None
@@ -128,21 +158,13 @@ class AnalyticsEngine:
                 checkouts_avail = int(ga4_row.checkouts or 0) > 0
 
         # Check External provider (e.g. PostHog) if requested or if pixel & GA4 are absent
-        if data_source == "posthog" or (
+        if data_source in EXTERNAL_BEHAVIOR_PROVIDERS or (
             data_source in (None, "auto")
             and effective_source == "pixel"
             and total_views == 0
             and total_sessions == 0
         ):
-            ext_rows = self.db.execute(
-                select(ExternalAnalyticsMetric).where(
-                    ExternalAnalyticsMetric.store_id == self.store_id,
-                    ExternalAnalyticsMetric.provider == "posthog",
-                    ExternalAnalyticsMetric.dimension_type == "overall",
-                    ExternalAnalyticsMetric.report_date >= start_date,
-                    ExternalAnalyticsMetric.report_date <= end_date,
-                )
-            ).scalars().all()
+            ext_provider, ext_rows = self._external_rows(start_date, end_date, data_source)
             if ext_rows:
                 sess_vals = [r.sessions for r in ext_rows if r.sessions is not None]
                 pv_vals = [r.product_views for r in ext_rows if r.product_views is not None]
@@ -153,7 +175,7 @@ class AnalyticsEngine:
                 total_sessions = sum(sess_vals) if sess_vals else 0
                 total_views = sum(pv_vals) if pv_vals else (sum(pg_vals) if pg_vals else 0)
                 total_atcs = sum(atc_vals) if atc_vals else 0
-                effective_source = "posthog"
+                effective_source = ext_provider
                 sessions_avail = bool(sess_vals)
                 views_avail = bool(pv_vals or pg_vals)
                 atcs_avail = bool(atc_vals)
@@ -359,17 +381,12 @@ class AnalyticsEngine:
                 return self._compute_ga4_funnel(start_date, end_date, ga4_records)
 
         # Check if PostHog / external provider data should be used
-        if data_source == "posthog" or (not raw_events and data_source in (None, "auto")):
-            ext_records = self.db.execute(
-                select(ExternalAnalyticsMetric).where(
-                    ExternalAnalyticsMetric.store_id == self.store_id,
-                    ExternalAnalyticsMetric.provider == "posthog",
-                    ExternalAnalyticsMetric.report_date >= start_date,
-                    ExternalAnalyticsMetric.report_date <= end_date,
-                )
-            ).scalars().all()
+        if data_source in EXTERNAL_BEHAVIOR_PROVIDERS or (not raw_events and data_source in (None, "auto")):
+            ext_provider, ext_records = self._external_rows(
+                start_date, end_date, data_source, overall_only=False
+            )
             if ext_records:
-                return self._compute_external_funnel("posthog", start_date, end_date, ext_records)
+                return self._compute_external_funnel(ext_provider, start_date, end_date, ext_records)
 
         if not raw_events:
             return FunnelAnalyticsResponse(
@@ -954,21 +971,13 @@ class AnalyticsEngine:
                 atcs_avail = atcs > 0
                 checkouts_avail = checkouts > 0
 
-        if data_source == "posthog" or (
+        if data_source in EXTERNAL_BEHAVIOR_PROVIDERS or (
             data_source in (None, "auto")
             and effective_source == "pixel"
             and not sessions_avail
             and not views_avail
         ):
-            ext_rows = self.db.execute(
-                select(ExternalAnalyticsMetric).where(
-                    ExternalAnalyticsMetric.store_id == self.store_id,
-                    ExternalAnalyticsMetric.provider == "posthog",
-                    ExternalAnalyticsMetric.dimension_type == "overall",
-                    ExternalAnalyticsMetric.report_date >= start_date,
-                    ExternalAnalyticsMetric.report_date <= end_date,
-                )
-            ).scalars().all()
+            ext_provider, ext_rows = self._external_rows(start_date, end_date, data_source)
             if ext_rows:
                 sess_vals = [r.sessions for r in ext_rows if r.sessions is not None]
                 pv_vals = [r.product_views for r in ext_rows if r.product_views is not None]
@@ -979,7 +988,7 @@ class AnalyticsEngine:
                 views = sum(pv_vals) if pv_vals else (sum(pg_vals) if pg_vals else 0)
                 atcs = sum(atc_vals) if atc_vals else 0
                 checkouts = sum(chk_vals) if chk_vals else 0
-                effective_source = "posthog"
+                effective_source = ext_provider
                 sessions_avail = bool(sess_vals)
                 views_avail = bool(pv_vals or pg_vals)
                 atcs_avail = bool(atc_vals)
@@ -1170,16 +1179,8 @@ class AnalyticsEngine:
                 daily_behav[d]["sessions"] = (daily_behav[d]["sessions"] or 0) + int(r.sessions or 0)
                 daily_behav[d]["views"] = (daily_behav[d]["views"] or 0) + int(r.product_views or r.page_views or 0)
                 daily_behav[d]["atcs"] = (daily_behav[d]["atcs"] or 0) + int(r.add_to_carts or 0)
-        elif effective_source == "posthog":
-            ext_rows = self.db.execute(
-                select(ExternalAnalyticsMetric).where(
-                    ExternalAnalyticsMetric.store_id == self.store_id,
-                    ExternalAnalyticsMetric.provider == "posthog",
-                    ExternalAnalyticsMetric.dimension_type == "overall",
-                    ExternalAnalyticsMetric.report_date >= start_date,
-                    ExternalAnalyticsMetric.report_date <= end_date,
-                )
-            ).scalars().all()
+        elif effective_source in EXTERNAL_BEHAVIOR_PROVIDERS:
+            _, ext_rows = self._external_rows(start_date, end_date, effective_source)
             for r in ext_rows:
                 d = r.report_date
                 daily_behav[d] = {
@@ -1488,6 +1489,7 @@ class AnalyticsEngine:
         shopify_connected = bool(store.is_active and (store.access_token_encrypted is not None or is_demo_store))
         ga4_conn = conn_map.get("ga4")
         ph_conn = conn_map.get("posthog")
+        mp_conn = conn_map.get("mixpanel")
 
         integrations = [
             IntegrationHealthItem(
@@ -1522,6 +1524,17 @@ class AnalyticsEngine:
                 last_sync_at=ph_conn.last_sync_at if ph_conn else None,
                 last_sync_error=ph_conn.last_sync_error if ph_conn else None,
                 data_available="posthog" in avail_sources,
+            ),
+            IntegrationHealthItem(
+                provider="mixpanel",
+                display_name="Mixpanel Analytics",
+                role="analytics",
+                is_connected=bool(mp_conn and mp_conn.connection_status == "connected"),
+                status=mp_conn.connection_status if mp_conn else "disconnected",
+                target_label=mp_conn.provider_property_name if mp_conn else None,
+                last_sync_at=mp_conn.last_sync_at if mp_conn else None,
+                last_sync_error=mp_conn.last_sync_error if mp_conn else None,
+                data_available="mixpanel" in avail_sources,
             ),
         ]
 

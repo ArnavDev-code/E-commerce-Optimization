@@ -3,6 +3,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { api } from '../../../api/client';
 import { AdsIntegrationCard } from '../AdsIntegrationCard';
 import { PostHogIntegrationCard } from '../PostHogIntegrationCard';
+import { MixpanelIntegrationCard } from '../MixpanelIntegrationCard';
 import { GA4IntegrationCard } from '../../../pages/Integrations';
 
 vi.mock('../../../api/client', () => ({
@@ -139,5 +140,52 @@ describe('integration cards', () => {
       '/integrations/posthog/connect',
       expect.objectContaining({ api_key: 'phx_personal_key' })
     );
+  });
+
+  it('connects Mixpanel with a service account and shows what it tracks after sync', async () => {
+    vi.mocked(api.get).mockResolvedValue({ is_connected: false, connection_status: 'disconnected' });
+    vi.mocked(api.post).mockResolvedValue({
+      is_connected: true,
+      connection_status: 'connected',
+      provider_property_id: '3456789',
+      provider_property_name: 'Mixpanel project 3456789',
+      region: 'eu',
+      service_account_username: 'svc.user',
+      tracked_stages: ['product_views', 'add_to_carts'],
+    });
+
+    render(<MixpanelIntegrationCard />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Connect Mixpanel' }));
+    fireEvent.change(screen.getByLabelText('Service Account Username'), { target: { value: 'svc.user' } });
+    fireEvent.change(screen.getByLabelText('Service Account Secret'), { target: { value: 'secret-value-1' } });
+    fireEvent.change(screen.getByLabelText('Project ID'), { target: { value: '3456789' } });
+    fireEvent.change(screen.getByLabelText('Data region'), { target: { value: 'eu' } });
+    fireEvent.click(screen.getByRole('button', { name: /Validate & Connect/ }));
+
+    expect(await screen.findByText(/Mixpanel credentials validated and encrypted/i)).toBeInTheDocument();
+    expect(api.post).toHaveBeenCalledWith(
+      '/integrations/mixpanel/connect',
+      expect.objectContaining({
+        service_account_username: 'svc.user',
+        service_account_secret: 'secret-value-1',
+        project_id: '3456789',
+        region: 'eu',
+      })
+    );
+    expect(screen.getByRole('button', { name: /Sync Now/ })).toBeInTheDocument();
+  });
+
+  it('shows the Mixpanel error when credentials are rejected', async () => {
+    vi.mocked(api.get).mockResolvedValue({ is_connected: false, connection_status: 'disconnected' });
+    vi.mocked(api.post).mockRejectedValue(new Error('Invalid Mixpanel Service Account username or secret.'));
+
+    render(<MixpanelIntegrationCard />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Connect Mixpanel' }));
+    fireEvent.change(screen.getByLabelText('Service Account Username'), { target: { value: 'svc.user' } });
+    fireEvent.change(screen.getByLabelText('Service Account Secret'), { target: { value: 'wrong-secret-1' } });
+    fireEvent.change(screen.getByLabelText('Project ID'), { target: { value: '1' } });
+    fireEvent.click(screen.getByRole('button', { name: /Validate & Connect/ }));
+
+    expect(await screen.findByText(/Invalid Mixpanel Service Account/)).toBeInTheDocument();
   });
 });

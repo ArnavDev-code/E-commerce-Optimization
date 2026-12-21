@@ -17,6 +17,7 @@ encrypted with `ENCRYPTION_KEY`.
 | Shopify | OAuth, sync, webhooks, token refresh | Shopify app values are present in the local environment; validity is unverified | Not verified |
 | GA4 | OAuth, property discovery, reporting sync | Google OAuth values are unset locally | Not verified |
 | PostHog | Personal API key, project discovery, event query/sync | Entered by a merchant in the Integrations UI; not stored in `.env` | Not verified |
+| Mixpanel | Service Account, project check, per-day funnel event counts via the Query API | Entered by a merchant in the Integrations UI; not stored in `.env` | Not verified (tested only against mocked responses) |
 | Google Ads | OAuth, customer discovery, campaign reporting | Google Ads-specific OAuth values are unset; GA4 Google OAuth values are also unset | Not verified |
 | Meta Ads | OAuth, ad-account discovery, Insights sync | Meta app values are unset locally | Not verified |
 

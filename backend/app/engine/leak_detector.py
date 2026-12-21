@@ -290,7 +290,7 @@ class LeakDetector:
                     )
                 )
 
-        if current_funnel.data_source in {"ga4", "posthog"}:
+        if current_funnel.data_source in {"ga4", "posthog", "mixpanel"}:
             prior_funnel = self.analytics.compute_funnel_breakdown(prior_start, prior_end)
 
             def stage_counts(funnel: Any) -> dict[str, Any]:

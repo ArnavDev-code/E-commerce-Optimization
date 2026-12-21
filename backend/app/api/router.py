@@ -16,6 +16,7 @@ from app.api.experiments import router as experiments_router
 from app.api.shopify import router as shopify_router
 from app.api.ga4 import router as ga4_router
 from app.api.posthog import router as posthog_router
+from app.api.mixpanel import router as mixpanel_router
 from app.api.google_ads import router as google_ads_router
 from app.api.meta_ads import router as meta_ads_router
 from app.api.pixel import router as pixel_router
@@ -38,6 +39,7 @@ api_router.include_router(experiments_router)
 api_router.include_router(shopify_router)
 api_router.include_router(ga4_router)
 api_router.include_router(posthog_router)
+api_router.include_router(mixpanel_router)
 api_router.include_router(google_ads_router)
 api_router.include_router(meta_ads_router)
 api_router.include_router(pixel_router)

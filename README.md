@@ -182,7 +182,7 @@ then encrypted in the database; they are not environment variables.
 | ---- | ----------------------------- |
 | Foundation, models, and auth | Implemented; backend suite passes locally |
 | Shopify OAuth, sync, and webhooks | Implemented; requires live merchant/OAuth validation |
-| Analytics (GA4, PostHog, ads) | Connectors and analytics engine implemented; provider access not live-validated |
+| Analytics (GA4, PostHog, Mixpanel, ads) | Connectors and analytics engine implemented; provider access not live-validated |
 | Leak detection and diagnosis | Deterministic product rules plus store-level GA4/PostHog funnel checks; no automatic campaign-to-product attribution |
 | AI CRO recommendations | Consent-gated Gemini with validated structured output and deterministic fallback; live Gemini access not validated |
 | CRO experiments | Merchant-scoped experiment tracking and measured outcome entry; significance is not inferred |
