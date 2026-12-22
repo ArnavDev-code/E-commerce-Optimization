@@ -45,6 +45,7 @@ def list_products(
             for v in (p.variants or [])
         ]
 
+        inv_qty = sum(int(v.inventory_quantity or 0) for v in (p.variants or []))
         resp = ProductResponse(
             id=p.id,
             store_id=p.store_id,
@@ -65,9 +66,13 @@ def list_products(
             views=row["views"],
             add_to_carts=row["add_to_carts"],
             add_to_cart_rate=row["add_to_cart_rate"],
+            atc_rate=row["add_to_cart_rate"],
+            checkout_rate=row["checkout_rate"],
+            purchase_rate=row["purchase_rate"],
             purchases=row["purchases"],
             revenue=row["revenue"],
             gross_margin_pct=row["gross_margin_pct"],
+            inventory_quantity=inv_qty,
         )
         responses.append(resp)
 
@@ -102,6 +107,7 @@ def get_product(
 
     variants = [VariantResponse.model_validate(v) for v in (prod.variants or [])]
 
+    inv_qty = sum(int(v.inventory_quantity or 0) for v in (prod.variants or []))
     return ProductResponse(
         id=prod.id,
         store_id=prod.store_id,
@@ -122,9 +128,13 @@ def get_product(
         views=matching["views"] if matching else 0,
         add_to_carts=matching["add_to_carts"] if matching else 0,
         add_to_cart_rate=matching["add_to_cart_rate"] if matching else None,
+        atc_rate=matching["add_to_cart_rate"] if matching else None,
+        checkout_rate=matching["checkout_rate"] if matching else None,
+        purchase_rate=matching["purchase_rate"] if matching else None,
         purchases=matching["purchases"] if matching else 0,
         revenue=matching["revenue"] if matching else Decimal("0.00"),
         gross_margin_pct=matching["gross_margin_pct"] if matching else None,
+        inventory_quantity=inv_qty,
     )
 
 

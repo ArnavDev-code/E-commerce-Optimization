@@ -7,6 +7,7 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from unittest.mock import MagicMock, patch
 import pytest
+from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -24,6 +25,7 @@ from app.engine.analytics_engine import AnalyticsEngine
 from app.integrations.connectors.ga4.client import GA4Client
 from app.integrations.connectors.ga4.connector import GA4Connector
 from app.integrations.connectors.ga4.normalizer import normalize_ga4_report
+from app.integrations.connectors.ga4.normalizer import parse_ga4_date
 from app.integrations.connectors.ga4.oauth import (
     build_google_auth_url,
     exchange_code_for_tokens,
@@ -172,15 +174,16 @@ def test_ga4_property_discovery_and_selection(db: Session) -> None:
         assert props_resp.accounts[0].properties[0].property_id == "99887766"
 
     # Select property
-    sel_resp = select_ga4_property(
-        payload=GA4PropertySelectRequest(
-            property_id="properties/99887766",
-            property_name="Fashion Boutique Main",
-        ),
-        merchant=merchant,
-        store=store,
-        db=db,
-    )
+    with patch.object(GA4Client, "list_account_summaries", return_value=mock_account_summaries):
+        sel_resp = select_ga4_property(
+            payload=GA4PropertySelectRequest(
+                property_id="properties/99887766",
+                property_name="Untrusted property name",
+            ),
+            merchant=merchant,
+            store=store,
+            db=db,
+        )
     assert sel_resp.provider_property_id == "99887766"
     assert sel_resp.provider_property_name == "Fashion Boutique Main"
     assert sel_resp.is_connected is True
@@ -189,6 +192,104 @@ def test_ga4_property_discovery_and_selection(db: Session) -> None:
     status_resp = get_ga4_status(merchant=merchant, store=store, db=db)
     assert status_resp.is_connected is True
     assert status_resp.provider_property_id == "99887766"
+
+
+def test_ga4_property_selection_rejects_unavailable_properties(db: Session) -> None:
+    merchant = Merchant(email="ga4_invalid_property@example.com", password_hash="testhash", is_demo=False)
+    db.add(merchant)
+    db.flush()
+    store = ConnectedStore(
+        merchant_id=merchant.id,
+        shop_domain="ga4-invalid-property.myshopify.com",
+        is_active=True,
+    )
+    db.add(store)
+    db.flush()
+    db.add(
+        DataSourceConnection(
+            store_id=store.id,
+            provider="ga4",
+            encrypted_access_token=encrypt_token("active-token"),
+            connection_status="connected",
+        )
+    )
+    db.commit()
+
+    with patch.object(GA4Client, "list_account_summaries", return_value=[]):
+        with pytest.raises(HTTPException) as exc_info:
+            select_ga4_property(
+                payload=GA4PropertySelectRequest(property_id="999999", property_name="Not accessible"),
+                merchant=merchant,
+                store=store,
+                db=db,
+            )
+
+    assert exc_info.value.status_code == 403
+    connection = db.query(DataSourceConnection).filter_by(provider="ga4").one()
+    assert connection.provider_property_id is None
+
+
+def test_ga4_report_client_fetches_all_pages(monkeypatch: pytest.MonkeyPatch) -> None:
+    client = GA4Client(access_token="test-token")
+    request_payloads = []
+
+    def request(method, url, json_data=None, params=None, max_retries=3):
+        request_payloads.append(dict(json_data))
+        if json_data["offset"] == "0":
+            return {"rowCount": "3", "rows": [{"row": 1}, {"row": 2}]}
+        return {"rowCount": "3", "rows": [{"row": 3}]}
+
+    monkeypatch.setattr(client, "_request_with_retry", request)
+    report = client.run_report(
+        property_id="123456",
+        date_ranges=[{"startDate": "2026-01-01", "endDate": "2026-01-03"}],
+        dimensions=[{"name": "date"}],
+        metrics=[{"name": "sessions"}],
+        limit=2,
+    )
+
+    assert [payload["offset"] for payload in request_payloads] == ["0", "2"]
+    assert report["rows"] == [{"row": 1}, {"row": 2}, {"row": 3}]
+
+
+def test_ga4_invalid_report_dates_are_rejected() -> None:
+    with pytest.raises(ValueError, match="Invalid GA4 report date"):
+        parse_ga4_date("not-a-date")
+
+
+def test_ga4_expired_access_token_is_refreshed_and_reencrypted(
+    db: Session,
+) -> None:
+    merchant = Merchant(email="ga4_refresh@example.com", password_hash="testhash", is_demo=False)
+    db.add(merchant)
+    db.flush()
+    store = ConnectedStore(
+        merchant_id=merchant.id,
+        shop_domain="ga4-refresh.myshopify.com",
+        is_active=True,
+    )
+    db.add(store)
+    db.flush()
+    connection = DataSourceConnection(
+        store_id=store.id,
+        provider="ga4",
+        encrypted_access_token=encrypt_token("old-token"),
+        encrypted_refresh_token=encrypt_token("refresh-token"),
+        token_expiry=datetime.now(timezone.utc) - timedelta(minutes=1),
+        connection_status="connected",
+    )
+    db.add(connection)
+    db.commit()
+
+    with patch(
+        "app.integrations.connectors.ga4.connector.refresh_access_token",
+        return_value={"access_token": "new-token", "expires_in": 3600},
+    ):
+        token = GA4Connector(db=db, store_id=store.id)._get_valid_access_token()
+
+    assert token == "new-token"
+    assert decrypt_token(connection.encrypted_access_token) == "new-token"
+    assert connection.connection_status == "connected"
 
 
 def test_ga4_sync_and_idempotent_normalizer(db: Session) -> None:

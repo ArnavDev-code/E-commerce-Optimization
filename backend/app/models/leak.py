@@ -124,6 +124,9 @@ class AIDiagnosis(Base):
         String(20), default="medium", nullable=False, comment="high|medium|low"
     )
     is_fallback: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    evidence_hash: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    model_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    prompt_version: Mapped[str | None] = mapped_column(String(50), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -186,6 +189,14 @@ class Recommendation(Base):
         String(20), default="new", nullable=False, comment="new|pending|accepted|approved|rejected|in_progress|completed"
     )
     merchant_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    cro_category: Mapped[str | None] = mapped_column(
+        String(50), nullable=True, comment="product_page|cart|checkout|paid_acquisition|profitability"
+    )
+    evidence_hash: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    model_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    prompt_version: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    experiment_spec: Mapped[Any | None] = mapped_column(JSON, nullable=True)
+    evidence_refs: Mapped[Any | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from decimal import Decimal
+import logging
 from typing import Any, Dict, Optional
 import uuid
+import httpx
 import pytest
 from sqlalchemy.orm import Session
 
@@ -29,10 +31,19 @@ class MockGraphQLClient(ShopifyGraphQLClient):
         self.call_history.append({"query": query, "variables": variables})
         if "GetProducts" in query:
             return self.mock_responses.get("products", {"products": {"nodes": [], "pageInfo": {"hasNextPage": False}}})
+        elif "GetProductVariants" in query:
+            return self.mock_responses.get("product_variants", {"product": {"variants": {"nodes": [], "pageInfo": {"hasNextPage": False}}}})
         elif "GetOrders" in query:
             return self.mock_responses.get("orders", {"orders": {"nodes": [], "pageInfo": {"hasNextPage": False}}})
-        elif "GetInventoryLocations" in query:
+        elif "GetOrderLineItems" in query:
+            return self.mock_responses.get("order_line_items", {"order": {"lineItems": {"nodes": [], "pageInfo": {"hasNextPage": False}}}})
+        elif "GetLocations" in query:
             return self.mock_responses.get("inventory", {"locations": {"nodes": []}})
+        elif "GetLocationInventoryLevels" in query:
+            locations = self.mock_responses.get("inventory", {}).get("locations", {}).get("nodes", [])
+            location_id = (variables or {}).get("locationId")
+            location = next((item for item in locations if item.get("id") == location_id), {})
+            return {"location": {"inventoryLevels": location.get("inventoryLevels", {"nodes": []})}}
         return {}
 
 
@@ -341,3 +352,146 @@ def test_inventory_sync_snapshots(db: Session) -> None:
     assert snapshot is not None
     assert snapshot.quantity == 185
     assert snapshot.location_id == "gid://shopify/Location/7001"
+
+    synchronizer.sync_inventory()
+    assert db.query(InventorySnapshot).filter(InventorySnapshot.variant_id == variant.id).count() == 1
+
+
+def test_inventory_sync_paginates_locations_and_levels_without_duplicate_snapshots(
+    db: Session,
+) -> None:
+    merchant = Merchant(
+        email=f"inv_pages_{uuid.uuid4().hex[:6]}@example.com",
+        password_hash="testhash",
+        is_demo=False,
+    )
+    db.add(merchant)
+    db.flush()
+    store = ConnectedStore(
+        merchant_id=merchant.id,
+        shop_domain="inv-pages.myshopify.com",
+        access_token_encrypted=encrypt_token("token123"),
+        is_active=True,
+    )
+    db.add(store)
+    db.flush()
+    product = Product(store_id=store.id, title="Paged Product", price=Decimal("10.00"))
+    db.add(product)
+    db.flush()
+    variant = ProductVariant(
+        product_id=product.id,
+        shopify_variant_id="gid://shopify/ProductVariant/900",
+        title="Default",
+        price=Decimal("10.00"),
+    )
+    db.add(variant)
+    second_variant = ProductVariant(
+        product_id=product.id,
+        shopify_variant_id="gid://shopify/ProductVariant/901",
+        title="Second",
+        price=Decimal("10.00"),
+    )
+    db.add(second_variant)
+    db.commit()
+
+    class PagedInventoryClient(MockGraphQLClient):
+        def execute(self, query, variables=None, max_retries=3):
+            variables = variables or {}
+            if "GetLocations" in query:
+                if variables.get("cursor") is None:
+                    return {
+                        "locations": {
+                            "nodes": [{"id": "gid://shopify/Location/1"}],
+                            "pageInfo": {"hasNextPage": True, "endCursor": "location-2"},
+                        }
+                    }
+                return {
+                    "locations": {
+                        "nodes": [{"id": "gid://shopify/Location/2"}],
+                        "pageInfo": {"hasNextPage": False, "endCursor": None},
+                    }
+                }
+
+            location_id = variables["locationId"]
+            if location_id.endswith("/1") and variables.get("cursor") is None:
+                return {
+                    "location": {
+                        "inventoryLevels": {
+                            "nodes": [
+                                {
+                                    "quantities": [{"name": "available", "quantity": 100}],
+                                    "item": {
+                                        "variant": {
+                                            "id": "gid://shopify/ProductVariant/900"
+                                        }
+                                    },
+                                }
+                            ],
+                            "pageInfo": {"hasNextPage": True, "endCursor": "level-2"},
+                        }
+                    }
+                }
+            if location_id.endswith("/1"):
+                quantity = 5
+                shopify_variant_id = "gid://shopify/ProductVariant/901"
+            else:
+                quantity = 10
+                shopify_variant_id = "gid://shopify/ProductVariant/900"
+            return {
+                "location": {
+                    "inventoryLevels": {
+                        "nodes": [
+                            {
+                                "quantities": [{"name": "available", "quantity": quantity}],
+                                "item": {
+                                    "variant": {
+                                        "id": shopify_variant_id
+                                    }
+                                },
+                            }
+                        ],
+                        "pageInfo": {"hasNextPage": False, "endCursor": None},
+                    }
+                }
+            }
+
+    client = PagedInventoryClient()
+    synchronizer = ShopifySynchronizer(db, store, client=client)
+
+    assert synchronizer.sync_inventory() == 3
+    db.refresh(variant)
+    db.refresh(second_variant)
+    assert variant.inventory_quantity == 110
+    assert second_variant.inventory_quantity == 5
+    assert db.query(InventorySnapshot).count() == 3
+
+    assert synchronizer.sync_inventory() == 3
+    assert db.query(InventorySnapshot).count() == 3
+
+
+def test_shopify_403_logs_and_surfaces_full_response_body(monkeypatch, caplog) -> None:
+    """Keep Shopify's actionable scope and protected-data error details visible."""
+    response_body = '{"errors":"Missing required scope: read_locations"}'
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            403,
+            content=response_body,
+            headers={"Content-Type": "application/json"},
+        )
+
+    original_client = httpx.Client
+
+    def client_factory(timeout: float) -> httpx.Client:
+        return original_client(transport=httpx.MockTransport(handler), timeout=timeout)
+
+    monkeypatch.setattr("app.shopify.client.httpx.Client", client_factory)
+    caplog.set_level(logging.ERROR, logger="app.shopify.client")
+
+    client = ShopifyGraphQLClient("mock-store.myshopify.com", "mock-token")
+    with pytest.raises(ShopifyApiError) as exc_info:
+        client.execute("query { shop { name } }")
+
+    assert exc_info.value.status_code == 403
+    assert response_body in str(exc_info.value)
+    assert response_body in caplog.text

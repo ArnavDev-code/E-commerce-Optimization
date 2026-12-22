@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../api/client';
 import { DetectedLeak, AIDiagnosis } from '../types';
@@ -31,45 +31,46 @@ export const Leaks: React.FC = () => {
   const [loadingDiagnosis, setLoadingDiagnosis] = useState(false);
   const [generatingRecs, setGeneratingRecs] = useState(false);
 
-  const fetchLeaks = async () => {
+  const fetchLeaks = useCallback(async () => {
     setLoading(true);
     try {
       const data = await api.get<DetectedLeak[]>('/leaks');
       setLeaks(data);
-      if (data.length > 0 && !selectedLeak) {
-        setSelectedLeak(data[0] ?? null);
-      }
+      setSelectedLeak((current) => (data.length > 0 && !current ? data[0] ?? null : current));
     } catch (err: any) {
       console.error(err);
     } finally {
       setLoading(false);
     }
-  };
-
-  useEffect(() => {
-    fetchLeaks();
   }, []);
 
-  // Fetch or load diagnosis whenever selected leak changes
   useEffect(() => {
-    if (!selectedLeak) {
+    void fetchLeaks();
+  }, [fetchLeaks]);
+
+  // Fetch or load diagnosis whenever selected leak changes
+  const selectedLeakId = selectedLeak?.id;
+  useEffect(() => {
+    if (!selectedLeakId) {
       setDiagnosis(null);
       return;
     }
     const fetchDiagnosis = async () => {
       setLoadingDiagnosis(true);
       try {
-        const diag = await api.get<AIDiagnosis>(`/leaks/${selectedLeak.id}/diagnosis`);
+        const diag = await api.get<AIDiagnosis>(`/leaks/${selectedLeakId}/diagnosis`);
         setDiagnosis(diag);
       } catch (err) {
-        console.error('Failed to load diagnosis for leak', err);
+        if (!(err instanceof Error) || !('status' in err && err.status === 404)) {
+          console.error('Failed to load diagnosis for leak', err);
+        }
         setDiagnosis(null);
       } finally {
         setLoadingDiagnosis(false);
       }
     };
     fetchDiagnosis();
-  }, [selectedLeak?.id]);
+  }, [selectedLeakId]);
 
   const handleRunDetect = async () => {
     setDetecting(true);
@@ -167,7 +168,19 @@ export const Leaks: React.FC = () => {
             {loading ? (
               <div className="p-8 text-center text-xs text-slate-400">Loading detected leaks...</div>
             ) : filteredLeaks.length === 0 ? (
-              <div className="p-8 text-center text-xs text-slate-500">No revenue leaks found matching criteria.</div>
+              <div className="flex flex-col items-center gap-2 p-8 text-center">
+                <span className="flex h-10 w-10 items-center justify-center rounded-full bg-emerald-50 text-emerald-600">
+                  <CheckCircle2 className="h-5 w-5" />
+                </span>
+                <p className="text-sm font-semibold text-slate-800">
+                  {leaks.length === 0 ? 'No leaks detected yet' : 'Nothing at this severity'}
+                </p>
+                <p className="max-w-xs text-xs leading-relaxed text-slate-500">
+                  {leaks.length === 0
+                    ? 'Leaks need enough visitor data to be reliable. Run detection after your store has traffic, or add a visitor-data source in Integrations.'
+                    : 'Try a different severity filter to see the other leaks.'}
+                </p>
+              </div>
             ) : (
               filteredLeaks.map((l) => {
                 const badge = getSeverityBadge(l.severity);
@@ -468,7 +481,11 @@ export const Leaks: React.FC = () => {
               )}
             </div>
           ) : (
-            <div className="p-12 text-center text-xs text-slate-400">Select a revenue leak on the left to inspect.</div>
+            <div className="flex flex-col items-center gap-2 p-12 text-center">
+              <Brain className="h-7 w-7 text-slate-300" />
+              <p className="text-sm font-medium text-slate-600">Pick a leak to see the evidence and a suggested fix</p>
+              <p className="text-xs text-slate-400">Details and the AI diagnosis show up here.</p>
+            </div>
           )}
         </div>
       </div>

@@ -209,6 +209,19 @@ def select_posthog_project(
             detail="PostHog is not connected.",
         )
 
+    try:
+        connector.validate_project(payload.project_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc))
+    except PostHogPermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc))
+    except PostHogAuthError as exc:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc))
+    except PostHogRateLimitError as exc:
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc))
+    except PostHogClientError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
+
     conn.provider_property_id = payload.project_id
     conn.provider_property_name = payload.project_name
     if payload.event_mapping is not None or payload.property_mapping is not None:
@@ -244,12 +257,33 @@ def trigger_posthog_sync(
             detail="Please select a PostHog project before syncing.",
         )
 
-    req = payload or PostHogSyncRequest()
+    req = payload if isinstance(payload, PostHogSyncRequest) else PostHogSyncRequest()
+    if (req.start_date is None) != (req.end_date is None):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Both start_date and end_date are required for a custom PostHog range.",
+        )
+    if (
+        req.start_date is not None
+        and req.end_date is not None
+        and req.start_date > req.end_date
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="start_date must be on or before end_date.",
+        )
+    if req.incremental and req.start_date is not None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Custom date ranges cannot be combined with incremental sync.",
+        )
     if req.incremental:
         result = connector.incremental_sync()
+    elif req.start_date is not None and req.end_date is not None:
+        result = connector.initial_sync(date_range=(req.start_date, req.end_date))
     else:
-        end_d = date.today()
-        start_d = end_d - timedelta(days=req.days)
+        end_d = datetime.now(timezone.utc).date()
+        start_d = end_d - timedelta(days=req.days - 1)
         result = connector.initial_sync(date_range=(start_d, end_d))
 
     if not result.success:

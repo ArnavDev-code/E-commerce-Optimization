@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Annotated, Dict, Optional
 
 from fastapi import (
@@ -19,12 +19,15 @@ from fastapi import (
     status,
 )
 from fastapi.responses import RedirectResponse
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.api.auth import get_current_merchant, get_current_store
 from app.config import get_settings
 from app.database import get_db
+from app.models.ads import AdPerformanceMetric
+from app.models.analytics import ExternalAnalyticsMetric, GA4Metric
+from app.models.connection import DataSourceConnection
 from app.models.merchant import Merchant
 from app.models.store import ConnectedStore
 from app.models.sync import SyncLog
@@ -35,8 +38,10 @@ from app.schemas.shopify import (
     ShopifySyncResponse,
     SyncLogResponse,
 )
+from app.account import erase_store_data, new_store_placeholder
 from app.shopify.oauth import build_authorization_url, exchange_code_for_token
 from app.shopify.sync import ShopifySynchronizer
+from app.shopify.tokens import create_store_graphql_client
 from app.shopify.webhooks import ShopifyWebhookManager
 from app.utils.security import (
     encrypt_token,
@@ -53,6 +58,24 @@ settings = get_settings()
 router = APIRouter(prefix="/shopify", tags=["Shopify Integration"])
 
 
+def _purge_previous_owner_data(db: Session, store_id: uuid.UUID) -> None:
+    """Drop another merchant's analytics credentials and imports from a store row."""
+    for model in (GA4Metric, ExternalAnalyticsMetric, AdPerformanceMetric, DataSourceConnection):
+        db.execute(delete(model).where(model.store_id == store_id))
+
+
+def _move_connections(db: Session, source_id: uuid.UUID, target_id: uuid.UUID) -> None:
+    """Carry analytics and ad accounts linked before Shopify over to the real store."""
+    taken = set(db.execute(
+        select(DataSourceConnection.provider).where(DataSourceConnection.store_id == target_id)
+    ).scalars())
+    for connection in db.execute(
+        select(DataSourceConnection).where(DataSourceConnection.store_id == source_id)
+    ).scalars():
+        if connection.provider not in taken:
+            connection.store_id = target_id
+
+
 # ── OAuth Endpoints ───────────────────────────────────────────────────────────
 
 @router.post("/oauth/authorize", response_model=ShopifyAuthorizeResponse)
@@ -62,6 +85,11 @@ def authorize_store(
     db: Session = Depends(get_db),
 ) -> ShopifyAuthorizeResponse:
     """Generate a signed Shopify OAuth authorization URL for the merchant."""
+    if not settings.SHOPIFY_API_KEY or not settings.SHOPIFY_API_SECRET:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Shopify is not set up on this server yet. The administrator needs to add the Shopify app key and secret.",
+        )
     try:
         normalized_shop = normalize_shop_domain(payload.shop)
     except ValueError as exc:
@@ -73,6 +101,8 @@ def authorize_store(
             ConnectedStore.shop_domain == normalized_shop,
             ConnectedStore.is_active == True,
             ConnectedStore.merchant_id != merchant.id,
+            # Only a store that completed Shopify authorization is "taken".
+            ConnectedStore.access_token_encrypted.is_not(None),
         )
     ).scalar_one_or_none()
 
@@ -87,6 +117,22 @@ def authorize_store(
     auth_url = build_authorization_url(normalized_shop, state)
 
     return ShopifyAuthorizeResponse(authorization_url=auth_url, shop=normalized_shop)
+
+
+@router.get("/install")
+def shopify_install_entry(request: Request, shop: str = Query(...), hmac: str = Query(...)):
+    """App URL Shopify opens when a merchant installs or launches the app from Shopify.
+
+    Shopify signs the request; once verified, the merchant is sent to the sign-in /
+    connect screen with the shop prefilled, so they never retype the domain.
+    """
+    if not verify_shopify_hmac(dict(request.query_params), settings.SHOPIFY_API_SECRET):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid HMAC signature from Shopify")
+    try:
+        normalized_shop = normalize_shop_domain(shop)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    return RedirectResponse(url=f"{settings.FRONTEND_URL}/connect?shop={normalized_shop}")
 
 
 @router.get("/oauth/callback")
@@ -124,9 +170,14 @@ def oauth_callback(
     try:
         token_data = exchange_code_for_token(normalized_shop, code)
         access_token = token_data.get("access_token")
+        refresh_token = token_data.get("refresh_token")
         granted_scopes = token_data.get("scope", settings.SHOPIFY_SCOPES)
-        if not access_token:
-            raise ValueError("No access_token returned by Shopify")
+        if not access_token or not refresh_token:
+            raise ValueError("Shopify did not return expiring offline access and refresh tokens")
+        access_expires_in = int(token_data["expires_in"])
+        refresh_expires_in = int(token_data["refresh_token_expires_in"])
+        if access_expires_in <= 0 or refresh_expires_in <= 0:
+            raise ValueError("Shopify returned invalid token expiry values")
     except Exception as exc:
         logger.exception("Failed to exchange code for token on %s", normalized_shop)
         raise HTTPException(
@@ -136,17 +187,25 @@ def oauth_callback(
 
     # 4. Encrypt token at rest
     encrypted_token = encrypt_token(access_token)
+    encrypted_refresh_token = encrypt_token(refresh_token)
 
-    # 5. Upsert ConnectedStore
+    # 5. Upsert ConnectedStore and deactivate any prior placeholder/inactive stores for this merchant
     now = datetime.now(timezone.utc)
+    access_token_expires_at = now + timedelta(seconds=access_expires_in)
+    refresh_token_expires_at = now + timedelta(seconds=refresh_expires_in)
     store = db.execute(
         select(ConnectedStore).where(ConnectedStore.shop_domain == normalized_shop)
     ).scalar_one_or_none()
 
     if store:
+        if store.merchant_id != merchant_id:
+            _purge_previous_owner_data(db, store.id)
         # Reconnection / update credentials
         store.merchant_id = merchant_id
         store.access_token_encrypted = encrypted_token
+        store.refresh_token_encrypted = encrypted_refresh_token
+        store.access_token_expires_at = access_token_expires_at
+        store.refresh_token_expires_at = refresh_token_expires_at
         store.scopes = granted_scopes
         store.is_active = True
         store.data_source = "shopify"
@@ -159,6 +218,9 @@ def oauth_callback(
             platform="shopify",
             shop_domain=normalized_shop,
             access_token_encrypted=encrypted_token,
+            refresh_token_encrypted=encrypted_refresh_token,
+            access_token_expires_at=access_token_expires_at,
+            refresh_token_expires_at=refresh_token_expires_at,
             scopes=granted_scopes,
             is_active=True,
             data_source="shopify",
@@ -167,15 +229,37 @@ def oauth_callback(
         )
         db.add(store)
 
+    db.flush()
+
+    other_stores = db.execute(
+        select(ConnectedStore).where(
+            ConnectedStore.merchant_id == merchant_id,
+            ConnectedStore.id != store.id,
+            ConnectedStore.is_active == True,
+        )
+    ).scalars().all()
+    for prior_store in other_stores:
+        if not prior_store.access_token_encrypted:
+            _move_connections(db, prior_store.id, store.id)
+        prior_store.is_active = False
+
     db.commit()
     db.refresh(store)
 
-    # 6. Kick off initial sync in background
+    # 6. Register webhook subscriptions and kick off initial sync in background
     def run_initial_sync(store_id: uuid.UUID):
         from app.database import SessionLocal
         with SessionLocal() as session:
             st = session.execute(select(ConnectedStore).where(ConnectedStore.id == store_id)).scalar_one_or_none()
             if st and st.access_token_encrypted:
+                try:
+                    webhook_url = settings.SHOPIFY_REDIRECT_URI.replace("/oauth/callback", "/webhooks")
+                    gql_client = create_store_graphql_client(session, st)
+                    registered = ShopifyWebhookManager.register_all_webhooks(gql_client, webhook_url)
+                    logger.info("Registered %d Shopify webhooks for %s", len(registered), st.shop_domain)
+                except Exception as exc:
+                    logger.warning("Webhook registration warning for %s: %s", st.shop_domain, exc)
+
                 try:
                     sync_service = ShopifySynchronizer(session, st)
                     sync_service.sync_all(order_days=60)
@@ -205,10 +289,14 @@ def get_store_status(
     )
     logs = db.execute(logs_stmt).scalars().all()
 
+    connected = bool(store.access_token_encrypted) or store.data_source == "demo" or bool(
+        store.merchant and store.merchant.is_demo
+    )
+
     return ShopifyStoreStatusResponse(
         id=store.id,
-        shop_domain=store.shop_domain,
-        is_active=store.is_active,
+        shop_domain=store.shop_domain if connected else "",
+        is_active=store.is_active and connected,
         platform=store.platform,
         scopes=store.scopes,
         sync_status=store.sync_status,
@@ -251,6 +339,9 @@ def disconnect_store(
     """Disconnect active Shopify store, revoking and clearing stored credentials."""
     store.is_active = False
     store.access_token_encrypted = None
+    store.refresh_token_encrypted = None
+    store.access_token_expires_at = None
+    store.refresh_token_expires_at = None
     store.uninstalled_at = datetime.now(timezone.utc)
     store.sync_status = "idle"
     db.commit()
@@ -341,7 +432,7 @@ async def compliance_shop_redact(
     x_shopify_hmac_sha256: Annotated[Optional[str], Header()] = None,
     x_shopify_shop_domain: Annotated[Optional[str], Header()] = None,
 ):
-    """Mandatory compliance webhook: shop/redact (erases store credentials upon uninstall)."""
+    """Mandatory compliance webhook: shop/redact (erases everything stored for the shop)."""
     raw_body = await request.body()
     if not x_shopify_hmac_sha256 or not verify_shopify_webhook_hmac(
         raw_body, x_shopify_hmac_sha256, settings.SHOPIFY_API_SECRET
@@ -354,10 +445,16 @@ async def compliance_shop_redact(
             select(ConnectedStore).where(ConnectedStore.shop_domain == shop.strip().lower())
         ).scalar_one_or_none()
         if store:
-            store.is_active = False
-            store.access_token_encrypted = None
-            store.uninstalled_at = datetime.now(timezone.utc)
+            merchant = store.merchant
+            erase_store_data(db, store)
+            # Keep the merchant's login usable: they get a fresh, unconnected store.
+            if merchant is not None:
+                remaining = db.execute(
+                    select(ConnectedStore.id).where(ConnectedStore.merchant_id == merchant.id).limit(1)
+                ).first()
+                if remaining is None:
+                    new_store_placeholder(db, merchant)
             db.commit()
-            logger.info("Compliance webhook: shop/redact scrubbed credentials for %s", shop)
+            logger.info("Compliance webhook: shop/redact erased all data for %s", shop)
 
     return {"status": "ok"}

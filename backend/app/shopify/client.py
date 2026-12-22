@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import logging
 import time
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, Optional
 import httpx
 
 from app.config import get_settings
@@ -37,10 +37,12 @@ class ShopifyGraphQLClient:
         access_token: str,
         api_version: Optional[str] = None,
         timeout: float = 30.0,
+        token_provider: Optional[Callable[[], str]] = None,
     ):
         settings = get_settings()
         self.shop_domain = shop_domain.strip().lower()
         self.access_token = access_token.strip()
+        self.token_provider = token_provider
         self.api_version = api_version or settings.SHOPIFY_API_VERSION or "2026-10"
         self.timeout = timeout
         self.endpoint = f"https://{self.shop_domain}/admin/api/{self.api_version}/graphql.json"
@@ -52,10 +54,6 @@ class ShopifyGraphQLClient:
         max_retries: int = 3,
     ) -> Dict[str, Any]:
         """Execute a GraphQL query/mutation with cost-aware rate limiting and retries."""
-        headers = {
-            "Content-Type": "application/json",
-            "X-Shopify-Access-Token": self.access_token,
-        }
         payload = {
             "query": query,
             "variables": variables or {},
@@ -66,6 +64,11 @@ class ShopifyGraphQLClient:
 
         while True:
             try:
+                access_token = self.token_provider() if self.token_provider else self.access_token
+                headers = {
+                    "Content-Type": "application/json",
+                    "X-Shopify-Access-Token": access_token,
+                }
                 with httpx.Client(timeout=self.timeout) as client:
                     response = client.post(self.endpoint, json=payload, headers=headers)
 
@@ -99,6 +102,26 @@ class ShopifyGraphQLClient:
                     time.sleep(backoff)
                     backoff *= 2.0
                     continue
+
+                if response.status_code == 403:
+                    response_body = response.text
+                    try:
+                        response_data = response.json()
+                    except ValueError:
+                        response_data = {}
+                    errors = response_data.get("errors", []) if isinstance(response_data, dict) else []
+                    if not isinstance(errors, list):
+                        errors = []
+                    logger.error(
+                        "Shopify API returned HTTP 403 for %s. Response body: %s",
+                        self.shop_domain,
+                        response_body,
+                    )
+                    raise ShopifyApiError(
+                        f"Shopify API returned HTTP 403 Forbidden. Response body: {response_body}",
+                        errors=errors,
+                        status_code=403,
+                    )
 
                 # 3. Check for other HTTP errors
                 response.raise_for_status()

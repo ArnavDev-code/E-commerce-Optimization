@@ -14,10 +14,15 @@ from typing import Any, Dict, Optional
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.engine.cro.evidence_builder import EvidenceBuilder
 from app.llm.base import BaseLLMProvider, DiagnosisOutput
 from app.llm.provider_factory import get_llm_provider
+from app.llm.providers.fallback import FallbackLLMProvider
+from app.llm.providers.gemini_provider import PROMPT_VERSION
 from app.models.leak import AIDiagnosis, DetectedLeak
+from app.models.merchant import Merchant
 from app.models.product import Product
+from app.models.store import ConnectedStore
 
 
 class DiagnosisEngine:
@@ -33,10 +38,19 @@ class DiagnosisEngine:
         self.store_id = store_id
         self.provider = provider or get_llm_provider()
 
+    def _has_ai_consent(self) -> bool:
+        row = self.db.execute(
+            select(Merchant.ai_data_consent)
+            .join(ConnectedStore, ConnectedStore.merchant_id == Merchant.id)
+            .where(ConnectedStore.id == self.store_id)
+        ).scalar_one_or_none()
+        return bool(row)
+
     def diagnose_leak(
         self,
         leak_id: uuid.UUID,
         save_to_db: bool = True,
+        force_refresh: bool = False,
     ) -> AIDiagnosis:
         """Generate or retrieve a structured diagnosis for a specific detected leak."""
         # 1. Fetch leak and ensure store isolation
@@ -51,7 +65,27 @@ class DiagnosisEngine:
         if not leak:
             raise ValueError(f"Leak {leak_id} not found for store {self.store_id}")
 
-        # 2. Gather product and economics context
+        # 2. Build PII-free multi-source evidence package & enforce consent
+        evidence_pkg = EvidenceBuilder(self.db, self.store_id).build_for_leak(leak)
+        effective_provider = self.provider
+        if effective_provider.provider_name == "gemini" and not self._has_ai_consent():
+            effective_provider = FallbackLLMProvider()
+        model_name = getattr(effective_provider, "model", effective_provider.provider_name)
+
+        # 3. Return cached diagnosis if evidence hash, model, and prompt version match
+        diag_stmt = select(AIDiagnosis).where(AIDiagnosis.leak_id == leak.id)
+        existing_diag = self.db.execute(diag_stmt).scalar_one_or_none()
+        if (
+            existing_diag
+            and not force_refresh
+            and existing_diag.evidence_hash == evidence_pkg.evidence_hash
+            and existing_diag.prompt_version == PROMPT_VERSION
+            and existing_diag.provider == effective_provider.provider_name
+            and existing_diag.model_name == model_name
+        ):
+            return existing_diag
+
+        # 4. Gather product and economics context (aggregated, no customer PII)
         product: Optional[Product] = None
         total_inventory = 0
         margin_pct: Optional[float] = None
@@ -84,6 +118,13 @@ class DiagnosisEngine:
             "severity": leak.severity,
             "evidence_quality": leak.evidence_quality,
             "confidence_score": float(leak.confidence_score) if leak.confidence_score else 0.85,
+            "affected_scope": (
+                "product"
+                if product
+                else "ads"
+                if "ads" in leak.leak_type
+                else "store"
+            ),
             "period_start": str(leak.period_start),
             "period_end": str(leak.period_end),
             "reason": leak.reason,
@@ -94,20 +135,17 @@ class DiagnosisEngine:
             "margin_pct": margin_pct,
             "inventory_quantity": total_inventory,
             "is_significant": "Statistically significant" in leak.reason,
+            "evidence_package": evidence_pkg.model_dump(),
         }
 
-        # 4. Invoke LLM provider / deterministic engine
-        output: DiagnosisOutput = self.provider.diagnose_leak(context)
+        # 5. Invoke effective LLM provider / deterministic engine
+        output: DiagnosisOutput = effective_provider.diagnose_leak(context)
 
-        # 5. Build AIDiagnosis model
-        is_fallback = self.provider.provider_name == "fallback"
-
-        # Check if diagnosis already exists for this leak
-        diag_stmt = select(AIDiagnosis).where(AIDiagnosis.leak_id == leak.id)
-        existing_diag = self.db.execute(diag_stmt).scalar_one_or_none()
+        # 6. Build AIDiagnosis model
+        is_fallback = effective_provider.provider_name == "fallback"
 
         if existing_diag:
-            existing_diag.provider = self.provider.provider_name
+            existing_diag.provider = effective_provider.provider_name
             existing_diag.issue_summary = output.issue_summary
             existing_diag.evidence = [obs.model_dump() for obs in output.observations]
             existing_diag.possible_explanations = [hyp.model_dump() for hyp in output.hypotheses]
@@ -117,11 +155,14 @@ class DiagnosisEngine:
             existing_diag.recommended_actions = output.recommended_actions
             existing_diag.confidence_level = output.confidence_level
             existing_diag.is_fallback = is_fallback
+            existing_diag.evidence_hash = evidence_pkg.evidence_hash
+            existing_diag.model_name = model_name
+            existing_diag.prompt_version = PROMPT_VERSION
             diagnosis_record = existing_diag
         else:
             diagnosis_record = AIDiagnosis(
                 leak_id=leak.id,
-                provider=self.provider.provider_name,
+                provider=effective_provider.provider_name,
                 issue_summary=output.issue_summary,
                 evidence=[obs.model_dump() for obs in output.observations],
                 possible_explanations=[hyp.model_dump() for hyp in output.hypotheses],
@@ -131,6 +172,9 @@ class DiagnosisEngine:
                 recommended_actions=output.recommended_actions,
                 confidence_level=output.confidence_level,
                 is_fallback=is_fallback,
+                evidence_hash=evidence_pkg.evidence_hash,
+                model_name=model_name,
+                prompt_version=PROMPT_VERSION,
             )
             if save_to_db:
                 self.db.add(diagnosis_record)

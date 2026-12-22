@@ -27,7 +27,7 @@ def build_authorization_url(shop: str, state: str) -> str:
 
 
 def exchange_code_for_token(shop: str, code: str) -> Dict[str, Any]:
-    """Exchange authorization code for permanent offline access token."""
+    """Exchange authorization code for an expiring offline access token."""
     settings = get_settings()
     normalized_shop = normalize_shop_domain(shop)
 
@@ -36,11 +36,16 @@ def exchange_code_for_token(shop: str, code: str) -> Dict[str, Any]:
         "client_id": settings.SHOPIFY_API_KEY,
         "client_secret": settings.SHOPIFY_API_SECRET,
         "code": code,
+        "expiring": "1",
     }
 
     try:
         with httpx.Client(timeout=15.0) as client:
-            response = client.post(token_url, json=payload)
+            response = client.post(
+                token_url,
+                data=payload,
+                headers={"Content-Type": "application/x-www-form-urlencoded"},
+            )
             response.raise_for_status()
             data = response.json()
             return data
@@ -51,3 +56,33 @@ def exchange_code_for_token(shop: str, code: str) -> Dict[str, Any]:
         )
     except httpx.RequestError as exc:
         raise ShopifyApiError(f"Network error contacting Shopify OAuth endpoint: {exc}")
+
+
+def refresh_offline_access_token(shop: str, refresh_token: str) -> Dict[str, Any]:
+    """Rotate an expiring offline access token using its refresh token."""
+    settings = get_settings()
+    normalized_shop = normalize_shop_domain(shop)
+    token_url = f"https://{normalized_shop}/admin/oauth/access_token"
+    payload = {
+        "client_id": settings.SHOPIFY_API_KEY,
+        "client_secret": settings.SHOPIFY_API_SECRET,
+        "grant_type": "refresh_token",
+        "refresh_token": refresh_token,
+    }
+
+    try:
+        with httpx.Client(timeout=15.0) as client:
+            response = client.post(
+                token_url,
+                data=payload,
+                headers={"Content-Type": "application/x-www-form-urlencoded"},
+            )
+            response.raise_for_status()
+            return response.json()
+    except httpx.HTTPStatusError as exc:
+        raise ShopifyApiError(
+            f"Failed to refresh Shopify offline access token: {exc.response.text}",
+            status_code=exc.response.status_code,
+        )
+    except httpx.RequestError as exc:
+        raise ShopifyApiError(f"Network error refreshing Shopify offline access token: {exc}")

@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+from urllib.parse import parse_qs
 import uuid
+import httpx
 import pytest
 from sqlalchemy.orm import Session
 
+from app.shopify import oauth
 from app.api.auth import get_current_merchant
 from app.api.shopify import authorize_store, disconnect_store
 from app.config import get_settings
@@ -24,6 +27,78 @@ from app.utils.security import (
 )
 
 settings = get_settings()
+
+
+def test_oauth_code_exchange_requests_expiring_offline_token(monkeypatch) -> None:
+    """Request the expiring offline token required by newly created Shopify apps."""
+    settings_stub = type(
+        "SettingsStub",
+        (),
+        {"SHOPIFY_API_KEY": "client-id", "SHOPIFY_API_SECRET": "client-secret"},
+    )()
+    monkeypatch.setattr(oauth, "get_settings", lambda: settings_stub)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = parse_qs(request.content.decode())
+        assert body["code"] == ["auth-code"]
+        assert body["expiring"] == ["1"]
+        return httpx.Response(
+            200,
+            json={
+                "access_token": "access-token",
+                "refresh_token": "refresh-token",
+                "expires_in": 3600,
+                "refresh_token_expires_in": 7776000,
+            },
+        )
+
+    original_client = httpx.Client
+    monkeypatch.setattr(
+        oauth.httpx,
+        "Client",
+        lambda timeout: original_client(transport=httpx.MockTransport(handler), timeout=timeout),
+    )
+
+    result = oauth.exchange_code_for_token("test-shop.myshopify.com", "auth-code")
+    assert result["refresh_token"] == "refresh-token"
+
+
+def test_offline_token_refresh_uses_refresh_token_grant(monkeypatch) -> None:
+    """Use Shopify's refresh_token grant and return the rotated token response."""
+    settings_stub = type(
+        "SettingsStub",
+        (),
+        {"SHOPIFY_API_KEY": "client-id", "SHOPIFY_API_SECRET": "client-secret"},
+    )()
+    monkeypatch.setattr(oauth, "get_settings", lambda: settings_stub)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = parse_qs(request.content.decode())
+        assert body["grant_type"] == ["refresh_token"]
+        assert body["refresh_token"] == ["old-refresh-token"]
+        return httpx.Response(
+            200,
+            json={
+                "access_token": "new-access-token",
+                "refresh_token": "new-refresh-token",
+                "expires_in": 3600,
+                "refresh_token_expires_in": 7776000,
+            },
+        )
+
+    original_client = httpx.Client
+    monkeypatch.setattr(
+        oauth.httpx,
+        "Client",
+        lambda timeout: original_client(transport=httpx.MockTransport(handler), timeout=timeout),
+    )
+
+    result = oauth.refresh_offline_access_token(
+        "test-shop.myshopify.com",
+        "old-refresh-token",
+    )
+    assert result["access_token"] == "new-access-token"
+    assert result["refresh_token"] == "new-refresh-token"
 
 
 def test_normalize_shop_domain() -> None:

@@ -7,7 +7,13 @@ export interface Merchant {
   email: string;
   name?: string | null;
   is_demo: boolean;
+  email_verified_at?: string | null;
   created_at: string;
+}
+
+export interface AuthOptions {
+  demo_mode: boolean;
+  email_enabled: boolean;
 }
 
 export interface AuthResponse {
@@ -69,12 +75,15 @@ export interface Product {
   image_url?: string | null;
   variants?: ProductVariant[];
   views?: number;
-  atc_rate?: number;
-  checkout_rate?: number;
-  purchase_rate?: number;
+  add_to_carts?: number;
+  add_to_cart_rate?: number | null;
+  atc_rate?: number | null;
+  checkout_rate?: number | null;
+  purchase_rate?: number | null;
   purchases?: number;
   revenue?: number;
   gross_margin_pct?: number | null;
+  inventory_quantity?: number;
 }
 
 export interface DetectedLeak {
@@ -158,13 +167,29 @@ export interface Recommendation {
       feasibility: number;
     };
     cogs_provided: boolean;
-    inventory_units: number;
+    inventory_units: number | null;
   };
   risks_or_prerequisites?: string[];
   priority: 'high' | 'medium' | 'low';
   metric_to_monitor: string;
-  status: 'new' | 'accepted' | 'rejected' | 'in_progress' | 'completed' | 'pending' | 'approved';
+  status:
+    | 'new'
+    | 'accepted'
+    | 'rejected'
+    | 'in_progress'
+    | 'implemented'
+    | 'experiment_running'
+    | 'completed'
+    | 'archived'
+    | 'pending'
+    | 'approved';
   merchant_notes?: string | null;
+  cro_category?: string | null;
+  evidence_hash?: string | null;
+  model_name?: string | null;
+  prompt_version?: string | null;
+  experiment_spec?: Record<string, unknown> | null;
+  evidence_refs?: string[] | null;
   created_at: string;
 }
 
@@ -184,7 +209,7 @@ export interface Experiment {
   end_date?: string | null;
   metric_to_track?: string | null;
   created_at: string;
-  result?: ExperimentResult | null;
+  results?: ExperimentResult[];
 }
 
 export interface ExperimentResult {
@@ -194,7 +219,7 @@ export interface ExperimentResult {
   control_value: number;
   treatment_value: number;
   absolute_change: number;
-  relative_change_pct: number;
+  relative_change_pct?: number | null;
   control_sample_size: number;
   treatment_sample_size: number;
   is_statistically_significant?: boolean | null;
@@ -251,6 +276,96 @@ export interface GA4SyncResponse {
   error?: string | null;
 }
 
+export type AdsProvider = 'google_ads' | 'meta_ads';
+
+export interface AdsAccountSummary {
+  account_id: string;
+  name: string;
+  currency: string;
+  timezone_name?: string | null;
+  is_manager?: boolean;
+  login_customer_id?: string | null;
+}
+
+export interface AdsConnectionStatus {
+  is_connected: boolean;
+  connection_status: string;
+  provider_property_id?: string | null;
+  provider_property_name?: string | null;
+  currency_code?: string | null;
+  time_zone?: string | null;
+  last_validated_at?: string | null;
+  last_sync_at?: string | null;
+  last_sync_error?: string | null;
+  token_expired: boolean;
+}
+
+export interface AdsPlatformSummary {
+  provider: AdsProvider;
+  display_name: string;
+  spend: number | null;
+  currency: string;
+  impressions: number | null;
+  clicks: number | null;
+  ctr?: number | null;
+  cpc?: number | null;
+  attributed_conversions?: number | null;
+  attributed_conversion_value?: number | null;
+  platform_roas?: number | null;
+  attribution_window?: string | null;
+  campaigns_count: number;
+  available: boolean;
+}
+
+export interface AdCampaignPerformance {
+  provider: AdsProvider;
+  ad_account_id: string;
+  campaign_id: string;
+  campaign_name: string;
+  currency: string;
+  impressions?: number | null;
+  reach?: number | null;
+  clicks?: number | null;
+  link_clicks?: number | null;
+  spend: number | null;
+  ctr?: number | null;
+  cpc?: number | null;
+  attributed_conversions?: number | null;
+  attributed_conversion_value?: number | null;
+  platform_roas?: number | null;
+  attribution_window?: string | null;
+}
+
+export interface AdDailyTrendPoint {
+  date: string;
+  google_ads_spend?: number | null;
+  meta_ads_spend?: number | null;
+  total_spend?: number | null;
+  impressions: number | null;
+  clicks: number | null;
+}
+
+export interface AdsAnalyticsResponse {
+  period_start: string;
+  period_end: string;
+  shopify_currency: string;
+  currencies_aligned: boolean;
+  currency_note?: string | null;
+  total_ad_spend?: number | null;
+  total_impressions: number | null;
+  total_clicks: number | null;
+  blended_ctr?: number | null;
+  blended_cpc?: number | null;
+  shopify_revenue: number;
+  shopify_gross_profit?: number | null;
+  store_mer?: number | null;
+  contribution_profit_after_ad_spend?: number | null;
+  google_ads: AdsPlatformSummary;
+  meta_ads: AdsPlatformSummary;
+  campaigns: AdCampaignPerformance[];
+  daily_trends: AdDailyTrendPoint[];
+}
+
 export interface PostHogProjectSummary {
   project_id: string;
   name: string;
@@ -282,4 +397,167 @@ export interface PostHogSyncResponse {
   events_processed: number;
   message: string;
   error?: string | null;
+}
+
+export interface MixpanelConnectionStatus {
+  is_connected: boolean;
+  connection_status: 'connected' | 'disconnected' | 'error' | string;
+  auth_type: string;
+  region?: string | null;
+  provider_endpoint?: string | null;
+  provider_property_id?: string | null;
+  provider_property_name?: string | null;
+  service_account_username?: string | null;
+  last_validated_at?: string | null;
+  last_sync_at?: string | null;
+  last_sync_error?: string | null;
+  event_mapping?: Record<string, string> | null;
+  tracked_stages?: string[] | null;
+}
+
+export interface MixpanelSyncResponse {
+  success: boolean;
+  records_synced: number;
+  events_processed: number;
+  message: string;
+  error?: string | null;
+}
+
+export interface DataCoverage {
+  analytics_source: string;
+  commerce_source: string;
+  available_sources: string[];
+  sessions_available: boolean;
+  product_views_available: boolean;
+  add_to_carts_available: boolean;
+  checkouts_available: boolean;
+  missing_metrics: string[];
+}
+
+export interface FunnelStageMetric {
+  stage: string;
+  count: number;
+  conversion_rate?: number | null;
+  dropoff_rate?: number | null;
+  data_source: string;
+  available: boolean;
+}
+
+export interface SegmentBreakdown {
+  segment_value: string;
+  views: number;
+  add_to_carts: number;
+  add_to_cart_rate?: number | null;
+  purchases: number;
+  conversion_rate?: number | null;
+  revenue: number;
+}
+
+export interface KpiMetricValue {
+  value?: number | null;
+  previous_value?: number | null;
+  change_pct?: number | null;
+  available: boolean;
+  source: string;
+}
+
+export interface DashboardKpiSet {
+  revenue: KpiMetricValue;
+  total_orders: KpiMetricValue;
+  aov: KpiMetricValue;
+  conversion_rate: KpiMetricValue;
+  sessions: KpiMetricValue;
+  add_to_cart_rate: KpiMetricValue;
+  checkout_completion_rate: KpiMetricValue;
+  gross_profit: KpiMetricValue;
+}
+
+export interface DailyTrendPoint {
+  date: string;
+  revenue: number;
+  orders: number;
+  sessions?: number | null;
+  views?: number | null;
+  add_to_carts?: number | null;
+  conversion_rate?: number | null;
+}
+
+export interface DashboardProductIntelligence {
+  id: string;
+  title: string;
+  handle?: string | null;
+  product_type?: string | null;
+  vendor?: string | null;
+  price?: number | null;
+  unit_cost?: number | null;
+  views?: number | null;
+  add_to_carts?: number | null;
+  add_to_cart_rate?: number | null;
+  purchases: number;
+  conversion_rate?: number | null;
+  revenue: number;
+  gross_margin_pct?: number | null;
+  inventory_quantity: number;
+  performance_status: 'healthy' | 'leak_detected' | 'low_stock' | 'out_of_stock' | 'insufficient_data' | string;
+  views_available: boolean;
+  views_source?: string | null;
+}
+
+export interface DashboardLeakSummary {
+  total_leaks: number;
+  severity_breakdown: {
+    critical: number;
+    high: number;
+    medium: number;
+    low: number;
+  };
+  highest_priority_leak?: DetectedLeak | null;
+}
+
+export interface DashboardRecommendationSummary {
+  id: string;
+  title: string;
+  priority: 'high' | 'medium' | 'low' | string;
+  priority_score?: number | null;
+  target_stage: string;
+  detected_problem: string;
+  suggested_action: string;
+  supporting_evidence: Record<string, any>;
+  potential_impact_estimate?: number | null;
+  status: string;
+  product_title?: string | null;
+}
+
+export interface IntegrationHealthItem {
+  provider: string;
+  display_name: string;
+  role: string;
+  is_connected: boolean;
+  status: string;
+  target_label?: string | null;
+  last_sync_at?: string | null;
+  last_sync_error?: string | null;
+  data_available: boolean;
+}
+
+export interface DashboardOverviewResponse {
+  store_id: string;
+  shop_domain: string;
+  is_demo: boolean;
+  currency: string;
+  period_start: string;
+  period_end: string;
+  previous_period_start: string;
+  previous_period_end: string;
+  data_source: string;
+  kpis: DashboardKpiSet;
+  trends: DailyTrendPoint[];
+  funnel_stages: FunnelStageMetric[];
+  device_breakdown: SegmentBreakdown[];
+  source_breakdown: SegmentBreakdown[];
+  data_coverage: DataCoverage;
+  products: DashboardProductIntelligence[];
+  leak_summary: DashboardLeakSummary;
+  top_recommendations: DashboardRecommendationSummary[];
+  integrations: IntegrationHealthItem[];
 }

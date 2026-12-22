@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { Merchant, AuthResponse } from '../types';
 import { api } from '../api/client';
 
@@ -11,6 +11,7 @@ interface AuthContextType {
   loginDemo: () => Promise<void>;
   register: (email: string, password: string, name?: string) => Promise<void>;
   logout: () => void;
+  setMerchantProfile: (merchant: Merchant) => void;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -22,6 +23,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return cached ? JSON.parse(cached) : null;
   });
 
+  const logout = useCallback(() => {
+    setToken(null);
+    setMerchant(null);
+    localStorage.removeItem('funnelleak_token');
+    localStorage.removeItem('funnelleak_merchant');
+  }, []);
+
   useEffect(() => {
     if (token && !merchant) {
       api.get<Merchant>('/auth/me')
@@ -31,7 +39,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         })
         .catch(() => logout());
     }
-  }, [token]);
+  }, [token, merchant, logout]);
+
+  const setMerchantProfile = useCallback((data: Merchant) => {
+    setMerchant(data);
+    localStorage.setItem('funnelleak_merchant', JSON.stringify(data));
+  }, []);
 
   const handleAuthSuccess = (data: AuthResponse) => {
     setToken(data.access_token);
@@ -55,13 +68,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     handleAuthSuccess(data);
   };
 
-  const logout = () => {
-    setToken(null);
-    setMerchant(null);
-    localStorage.removeItem('funnelleak_token');
-    localStorage.removeItem('funnelleak_merchant');
-  };
-
   return (
     <AuthContext.Provider
       value={{
@@ -73,6 +79,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         loginDemo,
         register,
         logout,
+        setMerchantProfile,
       }}
     >
       {children}

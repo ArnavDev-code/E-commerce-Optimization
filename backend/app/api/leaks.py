@@ -167,8 +167,10 @@ def get_leak_diagnosis_endpoint(
     ).scalar_one_or_none()
 
     if not diag:
-        engine = DiagnosisEngine(db, store.id)
-        diag = engine.diagnose_leak(leak_id, save_to_db=True)
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No diagnosis has been generated for this leak yet.",
+        )
 
     return AIDiagnosisResponse.model_validate(diag)
 

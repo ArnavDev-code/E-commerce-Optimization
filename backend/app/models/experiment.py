@@ -94,7 +94,7 @@ class ExperimentResult(Base):
     control_value: Mapped[Decimal] = mapped_column(Numeric(12, 4), nullable=False)
     treatment_value: Mapped[Decimal] = mapped_column(Numeric(12, 4), nullable=False)
     absolute_change: Mapped[Decimal] = mapped_column(Numeric(12, 4), nullable=False)
-    relative_change_pct: Mapped[Decimal] = mapped_column(Numeric(8, 4), nullable=False)
+    relative_change_pct: Mapped[Decimal | None] = mapped_column(Numeric(8, 4), nullable=True)
     control_sample_size: Mapped[int] = mapped_column(Integer, nullable=False)
     treatment_sample_size: Mapped[int] = mapped_column(Integer, nullable=False)
     is_statistically_significant: Mapped[bool | None] = mapped_column(

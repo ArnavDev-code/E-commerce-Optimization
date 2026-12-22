@@ -110,6 +110,12 @@ class PostHogConnector(BaseConnector):
         client = self._get_client()
         return client.list_projects()
 
+    def validate_project(self, project_id: str) -> bool:
+        """Verify the saved API key can query the requested PostHog project."""
+        if not project_id.isdigit():
+            raise ValueError("PostHog project ID must contain only digits.")
+        return self._get_client().test_connection(project_id=project_id)
+
     def _build_product_lookup(self) -> Dict[str, uuid.UUID]:
         """Build lookup from external Shopify/product/variant IDs to internal Product.id."""
         lookup: Dict[str, uuid.UUID] = {}

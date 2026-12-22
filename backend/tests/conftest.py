@@ -11,6 +11,11 @@ os.environ["TESTING"] = "1"
 os.environ["DATABASE_URL"] = "sqlite:///:memory:"
 os.environ["DEMO_MODE"] = "true"
 os.environ["SECRET_KEY"] = "test-secret-key-funnelleak-ai"
+os.environ["LLM_PROVIDER"] = "fallback"
+# Keep real AI credentials from .env out of tests.
+os.environ["GEMINI_API_KEY"] = ""
+os.environ["GEMINI_MODEL"] = ""
+os.environ["LLM_MODEL"] = ""
 
 from app.database import Base
 import app.models  # Register all models on Base.metadata

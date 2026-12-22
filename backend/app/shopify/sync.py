@@ -23,8 +23,8 @@ from app.models.order import Order, OrderItem
 from app.models.product import InventorySnapshot, Product, ProductVariant
 from app.models.store import ConnectedStore
 from app.models.sync import SyncLog
-from app.shopify.client import ShopifyGraphQLClient
-from app.utils.security import decrypt_token
+from app.shopify.client import ShopifyApiError, ShopifyGraphQLClient
+from app.shopify.tokens import create_store_graphql_client
 
 logger = logging.getLogger(__name__)
 
@@ -50,6 +50,10 @@ query GetProducts($cursor: String) {
       }
       updatedAt
       variants(first: 100) {
+        pageInfo {
+          hasNextPage
+          endCursor
+        }
         nodes {
           id
           title
@@ -63,6 +67,34 @@ query GetProducts($cursor: String) {
             unitCost {
               amount
             }
+          }
+        }
+      }
+    }
+  }
+}
+"""
+
+PRODUCT_VARIANTS_QUERY = """
+query GetProductVariants($productId: ID!, $cursor: String) {
+  product(id: $productId) {
+    variants(first: 100, after: $cursor) {
+      pageInfo {
+        hasNextPage
+        endCursor
+      }
+      nodes {
+        id
+        title
+        sku
+        price
+        compareAtPrice
+        barcode
+        inventoryQuantity
+        inventoryItem {
+          id
+          unitCost {
+            amount
           }
         }
       }
@@ -120,6 +152,10 @@ query GetOrders($cursor: String, $query: String) {
         }
       }
       lineItems(first: 100) {
+        pageInfo {
+          hasNextPage
+          endCursor
+        }
         nodes {
           id
           title
@@ -148,32 +184,76 @@ query GetOrders($cursor: String, $query: String) {
 }
 """
 
-INVENTORY_QUERY = """
-query GetInventoryLocations($cursor: String) {
-  locations(first: 20) {
+ORDER_LINE_ITEMS_QUERY = """
+query GetOrderLineItems($orderId: ID!, $cursor: String) {
+  order(id: $orderId) {
+    lineItems(first: 100, after: $cursor) {
+      pageInfo {
+        hasNextPage
+        endCursor
+      }
+      nodes {
+        id
+        title
+        quantity
+        originalUnitPriceSet {
+          shopMoney {
+            amount
+          }
+        }
+        totalDiscountSet {
+          shopMoney {
+            amount
+          }
+        }
+        product {
+          id
+        }
+        variant {
+          id
+          sku
+        }
+      }
+    }
+  }
+}
+"""
+
+LOCATIONS_QUERY = """
+query GetLocations($cursor: String) {
+  locations(first: 100, after: $cursor) {
     nodes {
       id
-      name
-      isActive
-      inventoryLevels(first: 100, after: $cursor) {
-        pageInfo {
-          hasNextPage
-          endCursor
+    }
+    pageInfo {
+      hasNextPage
+      endCursor
+    }
+  }
+}
+"""
+
+INVENTORY_LEVELS_QUERY = """
+query GetLocationInventoryLevels($locationId: ID!, $cursor: String) {
+  location(id: $locationId) {
+    inventoryLevels(first: 100, after: $cursor) {
+      nodes {
+        id
+        updatedAt
+        quantities(names: ["available"]) {
+          name
+          quantity
         }
-        nodes {
+        item {
           id
-          updatedAt
-          quantities(names: ["available"]) {
-            name
-            quantity
-          }
-          item {
+          variant {
             id
-            variant {
-              id
-            }
           }
         }
+      }
+      pageInfo {
+        hasNextPage
+        endCursor
       }
     }
   }
@@ -190,10 +270,7 @@ class ShopifySynchronizer:
         if client:
             self.client = client
         else:
-            if not store.access_token_encrypted:
-                raise ValueError(f"Store {store.shop_domain} has no stored access token")
-            decrypted_token = decrypt_token(store.access_token_encrypted)
-            self.client = ShopifyGraphQLClient(store.shop_domain, decrypted_token)
+            self.client = create_store_graphql_client(db, store)
 
     def sync_all(self, order_days: int = 60) -> Dict[str, Any]:
         """Perform full synchronization: products, inventory, and orders."""
@@ -281,7 +358,28 @@ class ShopifySynchronizer:
                 product = self.db.execute(stmt).scalar_one_or_none()
 
                 # Process variants and extract COGS
-                variants_nodes = node.get("variants", {}).get("nodes", [])
+                variants_connection = node.get("variants", {})
+                variants_nodes = list(variants_connection.get("nodes", []))
+                variants_page_info = variants_connection.get("pageInfo", {})
+                variants_cursor = variants_page_info.get("endCursor")
+                while variants_page_info.get("hasNextPage"):
+                    if not variants_cursor:
+                        raise ShopifyApiError(
+                            "Shopify product variants page is missing its end cursor"
+                        )
+                    previous_cursor = variants_cursor
+                    variant_page = self.client.execute(
+                        PRODUCT_VARIANTS_QUERY,
+                        {"productId": shopify_id, "cursor": variants_cursor},
+                    ).get("product") or {}
+                    variants_connection = variant_page.get("variants", {})
+                    variants_nodes.extend(variants_connection.get("nodes", []))
+                    variants_page_info = variants_connection.get("pageInfo", {})
+                    variants_cursor = variants_page_info.get("endCursor")
+                    if variants_page_info.get("hasNextPage") and variants_cursor == previous_cursor:
+                        raise ShopifyApiError(
+                            "Shopify product variants pagination did not advance"
+                        )
                 primary_price: Optional[Decimal] = None
                 primary_compare: Optional[Decimal] = None
                 shopify_cogs: Optional[Decimal] = None
@@ -425,69 +523,113 @@ class ShopifySynchronizer:
         return synced_count
 
     def sync_inventory(self) -> int:
-        """Fetch inventory levels across locations and record snapshots."""
-        cursor: Optional[str] = None
-        has_next = True
+        """Fetch every location's inventory levels and upsert daily snapshots."""
         snapshot_count = 0
         now = datetime.now(timezone.utc)
-        today = date.today()
+        today = now.date()
+        variants = self.db.execute(
+            select(ProductVariant)
+            .join(Product, Product.id == ProductVariant.product_id)
+            .where(Product.store_id == self.store.id)
+        ).scalars().all()
+        variants_by_shopify_id = {
+            variant.shopify_variant_id: variant
+            for variant in variants
+            if variant.shopify_variant_id
+        }
+        inventory_by_location: Dict[
+            tuple[uuid.UUID, str], tuple[ProductVariant, int]
+        ] = {}
+        location_cursor: Optional[str] = None
 
-        while has_next:
-            data = self.client.execute(INVENTORY_QUERY, {"cursor": cursor})
-            locations_data = data.get("locations", {})
-            nodes = locations_data.get("nodes", [])
+        while True:
+            location_page = self.client.execute(
+                LOCATIONS_QUERY, {"cursor": location_cursor}
+            ).get("locations", {})
+            locations = location_page.get("nodes", [])
 
-            for loc in nodes:
-                loc_id = str(loc["id"])
-                inv_levels = loc.get("inventoryLevels", {})
-                inv_nodes = inv_levels.get("nodes", [])
-                page_info = inv_levels.get("pageInfo", {})
-                has_next = page_info.get("hasNextPage", False)
-                cursor = page_info.get("endCursor")
+            for location in locations:
+                location_id = str(location["id"])
+                inventory_cursor: Optional[str] = None
+                while True:
+                    level_page = self.client.execute(
+                        INVENTORY_LEVELS_QUERY,
+                        {"locationId": location_id, "cursor": inventory_cursor},
+                    ).get("location") or {}
+                    inventory_connection = level_page.get("inventoryLevels", {})
 
-                for level_node in inv_nodes:
-                    quantities = level_node.get("quantities", [])
-                    available_qty = 0
-                    for q in quantities:
-                        if q.get("name") == "available":
-                            available_qty = int(q.get("quantity") or 0)
-                            break
+                    for level in inventory_connection.get("nodes", []):
+                        item = level.get("item") or {}
+                        variant_data = item.get("variant") or {}
+                        shopify_variant_id = variant_data.get("id")
+                        variant = variants_by_shopify_id.get(str(shopify_variant_id))
+                        if not variant:
+                            continue
 
-                    item_data = level_node.get("item") or {}
-                    variant_data = item_data.get("variant") or {}
-                    shopify_variant_id = variant_data.get("id")
-
-                    if not shopify_variant_id:
-                        continue
-
-                    # Find variant
-                    v_stmt = (
-                        select(ProductVariant)
-                        .join(Product, Product.id == ProductVariant.product_id)
-                        .where(
-                            Product.store_id == self.store.id,
-                            ProductVariant.shopify_variant_id == str(shopify_variant_id),
+                        quantities = level.get("quantities", [])
+                        available_qty = next(
+                            (
+                                int(quantity.get("quantity") or 0)
+                                for quantity in quantities
+                                if quantity.get("name") == "available"
+                            ),
+                            0,
                         )
-                    )
-                    variant = self.db.execute(v_stmt).scalar_one_or_none()
-                    if variant:
-                        variant.inventory_quantity = available_qty
-                        variant.available = available_qty > 0
-
-                        # Record snapshot
-                        snapshot = InventorySnapshot(
-                            variant_id=variant.id,
-                            location_id=loc_id,
-                            quantity=available_qty,
-                            snapshot_date=today,
-                            synced_at=now,
+                        inventory_by_location[(variant.id, location_id)] = (
+                            variant,
+                            available_qty,
                         )
-                        self.db.add(snapshot)
-                        snapshot_count += 1
 
-            self.db.commit()
-            if not nodes:
+                    level_page_info = inventory_connection.get("pageInfo", {})
+                    if not level_page_info.get("hasNextPage"):
+                        break
+                    next_inventory_cursor = level_page_info.get("endCursor")
+                    if not next_inventory_cursor or next_inventory_cursor == inventory_cursor:
+                        raise ShopifyApiError(
+                            "Shopify inventory levels page is missing a next cursor"
+                        )
+                    inventory_cursor = next_inventory_cursor
+
+            location_page_info = location_page.get("pageInfo", {})
+            if not location_page_info.get("hasNextPage"):
                 break
+            next_location_cursor = location_page_info.get("endCursor")
+            if not next_location_cursor or next_location_cursor == location_cursor:
+                raise ShopifyApiError("Shopify locations page is missing a next cursor")
+            location_cursor = next_location_cursor
+
+        available_by_variant: Dict[uuid.UUID, int] = {}
+        for (variant_id, location_id), (variant, quantity) in inventory_by_location.items():
+            available_by_variant[variant_id] = (
+                available_by_variant.get(variant_id, 0) + quantity
+            )
+            snapshot = self.db.execute(
+                select(InventorySnapshot).where(
+                    InventorySnapshot.variant_id == variant_id,
+                    InventorySnapshot.location_id == location_id,
+                    InventorySnapshot.snapshot_date == today,
+                )
+            ).scalar_one_or_none()
+            if snapshot:
+                snapshot.quantity = quantity
+                snapshot.synced_at = now
+            else:
+                self.db.add(
+                    InventorySnapshot(
+                        variant_id=variant_id,
+                        location_id=location_id,
+                        quantity=quantity,
+                        snapshot_date=today,
+                        synced_at=now,
+                    )
+                )
+            snapshot_count += 1
+
+        for variant in variants:
+            variant.inventory_quantity = available_by_variant.get(variant.id, 0)
+            variant.available = variant.inventory_quantity > 0
+
+        self.db.commit()
 
         return snapshot_count
 
@@ -555,7 +697,28 @@ class ShopifySynchronizer:
                 total_shipping = Decimal(str(node.get("totalShippingPriceSet", {}).get("shopMoney", {}).get("amount", "0.00")))
                 total_refunded = Decimal(str(node.get("totalRefundedSet", {}).get("shopMoney", {}).get("amount", "0.00")))
 
-                line_nodes = node.get("lineItems", {}).get("nodes", [])
+                line_items_connection = node.get("lineItems", {})
+                line_nodes = list(line_items_connection.get("nodes", []))
+                line_items_page_info = line_items_connection.get("pageInfo", {})
+                line_items_cursor = line_items_page_info.get("endCursor")
+                while line_items_page_info.get("hasNextPage"):
+                    if not line_items_cursor:
+                        raise ShopifyApiError(
+                            "Shopify order line items page is missing its end cursor"
+                        )
+                    previous_cursor = line_items_cursor
+                    line_items_page = self.client.execute(
+                        ORDER_LINE_ITEMS_QUERY,
+                        {"orderId": shopify_id, "cursor": line_items_cursor},
+                    ).get("order") or {}
+                    line_items_connection = line_items_page.get("lineItems", {})
+                    line_nodes.extend(line_items_connection.get("nodes", []))
+                    line_items_page_info = line_items_connection.get("pageInfo", {})
+                    line_items_cursor = line_items_page_info.get("endCursor")
+                    if line_items_page_info.get("hasNextPage") and line_items_cursor == previous_cursor:
+                        raise ShopifyApiError(
+                            "Shopify order line items pagination did not advance"
+                        )
                 item_count = sum(int(item.get("quantity") or 0) for item in line_nodes)
 
                 # Check existing order

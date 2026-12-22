@@ -48,9 +48,13 @@ class ProductResponse(BaseModel):
     views: int = 0
     add_to_carts: int = 0
     add_to_cart_rate: Optional[Decimal] = None
+    atc_rate: Optional[Decimal] = None
+    checkout_rate: Optional[Decimal] = None
+    purchase_rate: Optional[Decimal] = None
     purchases: int = 0
     revenue: Decimal = Decimal("0.00")
     gross_margin_pct: Optional[Decimal] = None
+    inventory_quantity: int = 0
 
 
 class ProductCostUpdate(BaseModel):
@@ -160,3 +164,184 @@ class DetectedLeakResponse(BaseModel):
 class LeakDetectRequest(BaseModel):
     days: int = Field(default=30, ge=7, le=90)
     min_sample_size: int = Field(default=50, ge=10)
+
+
+# ── Dashboard Overview Schemas ────────────────────────────────────────────────
+
+class KpiMetricValue(BaseModel):
+    value: Optional[Decimal] = None
+    previous_value: Optional[Decimal] = None
+    change_pct: Optional[Decimal] = None
+    available: bool = True
+    source: str = "shopify"
+
+
+class DashboardKpiSet(BaseModel):
+    revenue: KpiMetricValue
+    total_orders: KpiMetricValue
+    aov: KpiMetricValue
+    conversion_rate: KpiMetricValue
+    sessions: KpiMetricValue
+    add_to_cart_rate: KpiMetricValue
+    checkout_completion_rate: KpiMetricValue
+    gross_profit: KpiMetricValue
+
+
+class DailyTrendPoint(BaseModel):
+    date: date
+    revenue: Decimal = Decimal("0.00")
+    orders: int = 0
+    sessions: Optional[int] = None
+    views: Optional[int] = None
+    add_to_carts: Optional[int] = None
+    conversion_rate: Optional[Decimal] = None
+
+
+class DashboardProductIntelligence(BaseModel):
+    id: uuid.UUID
+    title: str
+    handle: Optional[str] = None
+    product_type: Optional[str] = None
+    vendor: Optional[str] = None
+    price: Optional[Decimal] = None
+    unit_cost: Optional[Decimal] = None
+    views: Optional[int] = None
+    add_to_carts: Optional[int] = None
+    add_to_cart_rate: Optional[Decimal] = None
+    purchases: int = 0
+    conversion_rate: Optional[Decimal] = None
+    revenue: Decimal = Decimal("0.00")
+    gross_margin_pct: Optional[Decimal] = None
+    inventory_quantity: int = 0
+    performance_status: str = "healthy"
+    views_available: bool = False
+    views_source: Optional[str] = None
+
+
+class DashboardLeakSeverityBreakdown(BaseModel):
+    critical: int = 0
+    high: int = 0
+    medium: int = 0
+    low: int = 0
+
+
+class DashboardLeakSummary(BaseModel):
+    total_leaks: int = 0
+    severity_breakdown: DashboardLeakSeverityBreakdown
+    highest_priority_leak: Optional[DetectedLeakResponse] = None
+
+
+class DashboardRecommendationSummary(BaseModel):
+    id: uuid.UUID
+    title: str
+    priority: str
+    priority_score: Optional[Decimal] = None
+    target_stage: str
+    detected_problem: str
+    suggested_action: str
+    supporting_evidence: dict = Field(default_factory=dict)
+    potential_impact_estimate: Optional[Decimal] = None
+    status: str
+    product_title: Optional[str] = None
+
+
+class IntegrationHealthItem(BaseModel):
+    provider: str
+    display_name: str
+    role: str
+    is_connected: bool
+    status: str
+    target_label: Optional[str] = None
+    last_sync_at: Optional[datetime] = None
+    last_sync_error: Optional[str] = None
+    data_available: bool = False
+
+
+class DashboardOverviewResponse(BaseModel):
+    store_id: uuid.UUID
+    shop_domain: str
+    is_demo: bool
+    currency: str = "USD"
+    period_start: date
+    period_end: date
+    previous_period_start: date
+    previous_period_end: date
+    data_source: str
+    kpis: DashboardKpiSet
+    trends: List[DailyTrendPoint]
+    funnel_stages: List[FunnelStageMetric]
+    device_breakdown: List[SegmentBreakdown]
+    source_breakdown: List[SegmentBreakdown]
+    data_coverage: DataCoverage
+    products: List[DashboardProductIntelligence]
+    leak_summary: DashboardLeakSummary
+    top_recommendations: List[DashboardRecommendationSummary]
+    integrations: List[IntegrationHealthItem]
+
+
+# ── Advertising Analytics Schemas ─────────────────────────────────────────────
+
+class AdPlatformSummary(BaseModel):
+    provider: str
+    display_name: str
+    spend: Optional[Decimal] = None
+    currency: str = "USD"
+    impressions: Optional[int] = None
+    clicks: Optional[int] = None
+    ctr: Optional[Decimal] = None
+    cpc: Optional[Decimal] = None
+    attributed_conversions: Optional[Decimal] = None
+    attributed_conversion_value: Optional[Decimal] = None
+    platform_roas: Optional[Decimal] = None
+    attribution_window: Optional[str] = None
+    campaigns_count: int = 0
+    available: bool = False
+
+
+class AdCampaignPerformance(BaseModel):
+    provider: str
+    ad_account_id: str
+    campaign_id: str
+    campaign_name: str
+    currency: str = "USD"
+    impressions: Optional[int] = None
+    reach: Optional[int] = None
+    clicks: Optional[int] = None
+    link_clicks: Optional[int] = None
+    spend: Optional[Decimal] = None
+    ctr: Optional[Decimal] = None
+    cpc: Optional[Decimal] = None
+    attributed_conversions: Optional[Decimal] = None
+    attributed_conversion_value: Optional[Decimal] = None
+    platform_roas: Optional[Decimal] = None
+    attribution_window: Optional[str] = None
+
+
+class AdDailyTrendPoint(BaseModel):
+    date: date
+    google_ads_spend: Optional[Decimal] = None
+    meta_ads_spend: Optional[Decimal] = None
+    total_spend: Optional[Decimal] = None
+    impressions: Optional[int] = None
+    clicks: Optional[int] = None
+
+
+class AdsAnalyticsResponse(BaseModel):
+    period_start: date
+    period_end: date
+    shopify_currency: str = "USD"
+    currencies_aligned: bool = True
+    currency_note: Optional[str] = None
+    total_ad_spend: Optional[Decimal] = None
+    total_impressions: Optional[int] = None
+    total_clicks: Optional[int] = None
+    blended_ctr: Optional[Decimal] = None
+    blended_cpc: Optional[Decimal] = None
+    shopify_revenue: Decimal = Decimal("0.00")
+    shopify_gross_profit: Optional[Decimal] = None
+    store_mer: Optional[Decimal] = None
+    contribution_profit_after_ad_spend: Optional[Decimal] = None
+    google_ads: AdPlatformSummary
+    meta_ads: AdPlatformSummary
+    campaigns: List[AdCampaignPerformance]
+    daily_trends: List[AdDailyTrendPoint]

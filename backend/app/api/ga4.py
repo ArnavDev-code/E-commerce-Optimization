@@ -9,6 +9,7 @@ import uuid
 
 from fastapi import (
     APIRouter,
+    Body,
     BackgroundTasks,
     Depends,
     HTTPException,
@@ -17,6 +18,7 @@ from fastapi import (
     status,
 )
 from fastapi.responses import RedirectResponse
+from app.integrations.connectors.ga4.client import GA4ClientError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -36,6 +38,7 @@ from app.integrations.connectors.ga4.schemas import (
     GA4PropertySummary,
     GA4AccountSummary,
     GA4SyncResponse,
+    GA4SyncRequest,
 )
 from app.models.connection import DataSourceConnection
 from app.models.merchant import Merchant
@@ -214,13 +217,46 @@ def select_ga4_property(
         )
 
     clean_property_id = payload.property_id.replace("properties/", "").strip()
+    if not clean_property_id.isdigit():
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="GA4 property ID must contain only digits.",
+        )
+
+    connector = GA4Connector(db=db, store_id=store.id, connection=conn)
+    try:
+        discovered = connector.discover_resources()
+    except GA4ClientError as exc:
+        error_status = (
+            status.HTTP_401_UNAUTHORIZED
+            if exc.status_code == status.HTTP_401_UNAUTHORIZED
+            else status.HTTP_403_FORBIDDEN
+            if exc.status_code == status.HTTP_403_FORBIDDEN
+            else status.HTTP_502_BAD_GATEWAY
+        )
+        raise HTTPException(status_code=error_status, detail=str(exc))
+
+    property_info = next(
+        (
+            prop
+            for account in discovered
+            for prop in account.get("properties", [])
+            if prop.get("property_id") == clean_property_id
+        ),
+        None,
+    )
+    if property_info is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="GA4 property is not accessible to this connection.",
+        )
+
     conn.provider_property_id = clean_property_id
-    conn.provider_property_name = payload.property_name or f"Property {clean_property_id}"
+    conn.provider_property_name = property_info["display_name"]
     conn.connection_status = "connected"
     conn.last_validated_at = datetime.now(timezone.utc)
     db.commit()
 
-    connector = GA4Connector(db=db, store_id=store.id, connection=conn)
     return GA4ConnectionStatusResponse(**connector.get_sync_status())
 
 
@@ -229,6 +265,7 @@ def sync_ga4_data(
     merchant: Annotated[Merchant, Depends(get_current_merchant)],
     store: Annotated[ConnectedStore, Depends(get_current_store)],
     db: Session = Depends(get_db),
+    payload: Optional[GA4SyncRequest] = Body(default=None),
 ) -> GA4SyncResponse:
     """Synchronize recent metrics from Google Analytics 4 Data API."""
     connector = GA4Connector(db=db, store_id=store.id)
@@ -239,7 +276,39 @@ def sync_ga4_data(
             detail="GA4 is not connected or no property has been selected.",
         )
 
-    result = connector.initial_sync()
+    request_data = payload if isinstance(payload, GA4SyncRequest) else GA4SyncRequest()
+    if request_data.incremental and (
+        request_data.start_date is not None or request_data.end_date is not None
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Custom date ranges cannot be combined with incremental sync.",
+        )
+    if (request_data.start_date is None) != (request_data.end_date is None):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Both start_date and end_date are required for a custom GA4 range.",
+        )
+    if (
+        request_data.start_date is not None
+        and request_data.end_date is not None
+        and request_data.start_date > request_data.end_date
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="start_date must be on or before end_date.",
+        )
+
+    if request_data.incremental:
+        result = connector.incremental_sync()
+    elif request_data.start_date and request_data.end_date:
+        result = connector.initial_sync(
+            date_range=(request_data.start_date, request_data.end_date)
+        )
+    else:
+        end_date = datetime.now(timezone.utc).date() - timedelta(days=1)
+        start_date = end_date - timedelta(days=request_data.days - 1)
+        result = connector.initial_sync(date_range=(start_date, end_date))
     if not result.success:
         return GA4SyncResponse(
             success=False,

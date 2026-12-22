@@ -1,5 +1,5 @@
 import React from 'react';
-import { LucideIcon } from 'lucide-react';
+import { LucideIcon, TrendingDown, TrendingUp } from 'lucide-react';
 
 interface MetricCardProps {
   title: string;
@@ -11,6 +11,13 @@ interface MetricCardProps {
   variant?: 'default' | 'danger' | 'warning' | 'success';
 }
 
+const STYLES = {
+  default: { bar: 'bg-slate-200', icon: 'text-slate-500 bg-slate-100' },
+  danger: { bar: 'bg-rose-500', icon: 'text-rose-600 bg-rose-50' },
+  warning: { bar: 'bg-amber-500', icon: 'text-amber-600 bg-amber-50' },
+  success: { bar: 'bg-emerald-500', icon: 'text-emerald-600 bg-emerald-50' },
+} as const;
+
 export const MetricCard: React.FC<MetricCardProps> = ({
   title,
   value,
@@ -20,53 +27,32 @@ export const MetricCard: React.FC<MetricCardProps> = ({
   icon: Icon,
   variant = 'default',
 }) => {
-  const getVariantStyles = () => {
-    switch (variant) {
-      case 'danger':
-        return 'border-rose-200 bg-rose-50/50 text-rose-900';
-      case 'warning':
-        return 'border-amber-200 bg-amber-50/50 text-amber-900';
-      case 'success':
-        return 'border-emerald-200 bg-emerald-50/50 text-emerald-900';
-      default:
-        return 'border-slate-200 bg-white text-slate-900';
-    }
-  };
-
-  const getIconColor = () => {
-    switch (variant) {
-      case 'danger':
-        return 'bg-rose-100 text-rose-600';
-      case 'warning':
-        return 'bg-amber-100 text-amber-600';
-      case 'success':
-        return 'bg-emerald-100 text-emerald-600';
-      default:
-        return 'bg-blue-50 text-blue-600';
-    }
-  };
+  const style = STYLES[variant];
+  const Trend = isPositive ? TrendingUp : TrendingDown;
 
   return (
-    <div className={`p-5 rounded-xl border shadow-sm transition hover:shadow-md ${getVariantStyles()}`}>
-      <div className="flex items-center justify-between">
-        <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">{title}</span>
-        <div className={`p-2 rounded-lg ${getIconColor()}`}>
-          <Icon className="w-5 h-5" />
-        </div>
+    <div className="relative overflow-hidden rounded-xl border border-slate-200 bg-white p-5 shadow-sm transition hover:shadow-md">
+      <span className={`absolute inset-x-0 top-0 h-[3px] ${style.bar}`} aria-hidden />
+      <div className="flex items-center justify-between gap-3">
+        <span className="text-[13px] font-medium text-slate-500">{title}</span>
+        <span className={`flex h-8 w-8 items-center justify-center rounded-lg ${style.icon}`}>
+          <Icon className="h-4 w-4" strokeWidth={1.9} />
+        </span>
       </div>
-      <div className="mt-2 flex items-baseline gap-2">
-        <span className="text-2xl font-bold tracking-tight">{value}</span>
+      <div className="mt-3 flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
+        <span className="font-display text-[30px] font-semibold leading-none tracking-tight text-slate-900">{value}</span>
         {change && (
           <span
-            className={`text-xs font-semibold ${
-              isPositive ? 'text-emerald-600' : 'text-rose-600'
+            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+              isPositive ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'
             }`}
           >
+            <Trend className="h-3 w-3" />
             {change}
           </span>
         )}
       </div>
-      {subtitle && <p className="mt-1 text-xs text-slate-500">{subtitle}</p>}
+      {subtitle && <p className="mt-2 text-xs leading-relaxed text-slate-500">{subtitle}</p>}
     </div>
   );
 };

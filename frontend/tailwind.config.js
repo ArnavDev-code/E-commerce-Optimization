@@ -4,6 +4,34 @@ export default {
   theme: {
     extend: {
       colors: {
+        // Warm paper-and-ink neutrals replace the default cool greys everywhere.
+        slate: {
+          50: "#f7f6f3",
+          100: "#efeeea",
+          200: "#e2e0da",
+          300: "#cbc8c0",
+          400: "#a3a096",
+          500: "#78756b",
+          600: "#57554d",
+          700: "#403e38",
+          800: "#2a2925",
+          900: "#1b1a17",
+          950: "#100f0d",
+        },
+        // Ultramarine is the one interactive accent.
+        blue: {
+          50: "#eef0ff",
+          100: "#dfe3ff",
+          200: "#c3caff",
+          300: "#9aa6ff",
+          400: "#6f7bfb",
+          500: "#4b57ee",
+          600: "#3a43d6",
+          700: "#2f36ad",
+          800: "#292f8a",
+          900: "#252b6e",
+          950: "#161948",
+        },
         primary: {
           50: "#eff6ff",
           100: "#dbeafe",
@@ -67,7 +95,15 @@ export default {
         },
       },
       fontFamily: {
-        sans: ["Inter", "system-ui", "sans-serif"],
+        sans: ["Geist", "ui-sans-serif", "system-ui", "-apple-system", "Segoe UI", "sans-serif"],
+        display: ["Bricolage Grotesque", "Geist", "ui-sans-serif", "system-ui", "sans-serif"],
+      },
+      boxShadow: {
+        sm: "0 1px 2px rgba(27,26,23,0.05), 0 0 0 1px rgba(27,26,23,0.02)",
+        DEFAULT: "0 1px 3px rgba(27,26,23,0.07), 0 1px 2px rgba(27,26,23,0.04)",
+        md: "0 6px 16px -4px rgba(27,26,23,0.10), 0 2px 4px rgba(27,26,23,0.04)",
+        lg: "0 14px 32px -8px rgba(27,26,23,0.14), 0 4px 8px rgba(27,26,23,0.04)",
+        xl: "0 24px 48px -12px rgba(27,26,23,0.18)",
       },
     },
   },

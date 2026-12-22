@@ -39,6 +39,10 @@ async function request<T>(
   if (response.status === 401) {
     localStorage.removeItem('funnelleak_token');
     localStorage.removeItem('funnelleak_merchant');
+    // An expired session goes back to sign-in; a wrong password stays on the form.
+    if (token && !endpoint.startsWith('/auth/')) {
+      window.location.assign('/login');
+    }
   }
 
   if (!response.ok) {

@@ -2,17 +2,22 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 from typing import AsyncGenerator
+
+from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.router import api_router
+from app.auto_sync import auto_sync_loop
 from app.config import get_settings
-from app.database import SessionLocal, create_tables
+from app.database import SessionLocal
 from app.demo.seed_data import seed_demo_data
+from app.web import mount_web_app
 
 logging.basicConfig(
     level=logging.INFO,
@@ -27,9 +32,6 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     """Application lifecycle: manage database tables and initial demo seeding."""
     import os
     if not os.environ.get("TESTING") and not os.environ.get("PYTEST_CURRENT_TEST"):
-        logger.info("Initializing FunnelLeak AI database tables...")
-        create_tables()
-
         if settings.DEMO_MODE:
             logger.info("DEMO_MODE is active. Bootstrapping realistic demo store dataset...")
             db = SessionLocal()
@@ -41,7 +43,13 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             finally:
                 db.close()
 
+    sync_task = None
+    if settings.AUTO_SYNC_HOURS > 0 and not os.environ.get("TESTING"):
+        sync_task = asyncio.create_task(auto_sync_loop(SessionLocal, settings.AUTO_SYNC_HOURS))
+
     yield
+    if sync_task:
+        sync_task.cancel()
     logger.info("Shutting down FunnelLeak AI backend...")
 
 
@@ -70,12 +78,14 @@ app.add_middleware(
 app.include_router(api_router)
 
 
-@app.get("/", tags=["System"])
-def root_status() -> dict[str, str]:
-    """Root status endpoint."""
-    return {
-        "app": "FunnelLeak AI API",
-        "version": "0.1.0",
-        "docs": "/docs",
-        "demo_mode": str(settings.DEMO_MODE),
-    }
+if not (settings.STATIC_DIR and mount_web_app(app, Path(settings.STATIC_DIR))):
+
+    @app.get("/", tags=["System"])
+    def root_status() -> dict[str, str]:
+        """Root status endpoint."""
+        return {
+            "app": "FunnelLeak AI API",
+            "version": "0.1.0",
+            "docs": "/docs",
+            "demo_mode": str(settings.DEMO_MODE),
+        }

@@ -28,12 +28,29 @@ This guide walks you through connecting FunnelLeak AI to your Shopify store. If 
 2. Click **Create app**
 3. Select **Create app manually**
 4. Enter the app name: `FunnelLeak AI` (or any name you prefer)
-5. Set the **App URL**: `http://localhost:8000/api/v1/shopify/callback`
+5. Set the **App URL** to your API's install entry:
+   ```
+   https://<your-domain>/api/shopify/install
+   ```
+   Shopify opens this when a merchant installs or launches the app. It verifies
+   Shopify's signature and sends the merchant to FunnelLeak's sign-in, then
+   straight into the Shopify authorization for that shop. (Locally, use
+   `http://localhost:8000/api/shopify/install`.)
 6. Set **Allowed redirection URL(s)**:
    ```
-   http://localhost:8000/api/v1/shopify/callback
+   http://localhost:8000/api/shopify/oauth/callback
    ```
-7. Click **Create app**
+7. Under **Compliance webhooks** (required before an App Store listing), set:
+   | Topic | URL |
+   |---|---|
+   | Customer data request | `https://<your-domain>/api/shopify/compliance/customers/data_request` |
+   | Customer data erasure | `https://<your-domain>/api/shopify/compliance/customers/redact` |
+   | Shop data erasure | `https://<your-domain>/api/shopify/compliance/shop/redact` |
+
+   FunnelLeak stores no customer personal data, so the two customer callbacks
+   only verify the signature and acknowledge. The shop callback (sent about 48
+   hours after an uninstall) erases the store and everything imported for it.
+8. Click **Create app**
 
 ---
 
@@ -55,9 +72,14 @@ FunnelLeak AI requests the following OAuth scopes:
 | -------------------- | ---------------------------------------------------------------------- |
 | `read_products`      | Fetch product catalog, variants, pricing, images, and inventory status |
 | `read_orders`        | Analyze order history to calculate conversion rates and revenue        |
-| `read_inventory`     | Track inventory levels to detect stock-out–related conversion drops    |
+| `read_inventory`     | Read inventory item quantities at each location                        |
+| `read_locations`     | Read location records used to group inventory quantities                |
+| `write_pixels`       | Switch on the FunnelLeak tracking pixel for the shop (one click)        |
+| `read_customer_events` | Required by Shopify alongside `write_pixels` for web pixels          |
 
-These are **read-only** scopes. FunnelLeak AI never modifies your store data.
+The product, order and inventory scopes are **read-only**; FunnelLeak AI never modifies that data. `write_pixels` only lets FunnelLeak switch on its own tracking pixel. See `extensions/funnelleak-pixel/README.md` for the one-time release of that pixel.
+
+The order sync requests only non-identifying order and line-item fields, but Shopify classifies order data as protected customer data. For a development-store app, request **Customer data** (Level 1) under the app's **Settings → Access requests → Protected customer data** and complete the data-protection details. FunnelLeak does not request customer names, email, phone, or address fields. The default sync covers the latest 60 days; `read_all_orders` is only needed if you later request older order history and Shopify grants that access.
 
 ---
 
@@ -68,8 +90,9 @@ Add the following to your `.env` file (copy from `.env.example` if you haven't a
 ```env
 SHOPIFY_API_KEY=your_api_key_here
 SHOPIFY_API_SECRET=your_api_secret_key_here
-SHOPIFY_SCOPES=read_products,read_orders,read_inventory
+SHOPIFY_SCOPES=read_products,read_orders,read_inventory,read_locations,write_pixels,read_customer_events
 SHOPIFY_API_VERSION=2026-10
+SHOPIFY_REDIRECT_URI=http://localhost:8000/api/shopify/oauth/callback
 ```
 
 Make sure `DEMO_MODE` is set to `false` (or removed) if you want to use live Shopify data:
@@ -87,21 +110,13 @@ DEMO_MODE=false
    docker compose up --build
    ```
 
-2. Open your browser and navigate to:
-   ```
-   http://localhost:8000/api/v1/shopify/install?shop=your-store.myshopify.com
-   ```
-   Replace `your-store` with your actual Shopify store subdomain.
-
-3. You'll be redirected to Shopify's OAuth consent screen. Approve the requested permissions.
-
-4. After approval, Shopify redirects back to FunnelLeak AI with an authorization code. The backend exchanges this for a permanent access token and stores it securely (encrypted at rest).
-
-5. Verify the connection is active:
-   ```bash
-   curl http://localhost:8000/api/v1/stores
-   ```
-   You should see your store listed with `sync_status: "connected"`.
+2. Log in to FunnelLeak AI and open **Integrations**.
+3. Enter your `your-store.myshopify.com` domain and start the Shopify OAuth flow.
+4. Approve the requested permissions. Shopify returns to
+   `/api/shopify/oauth/callback`; the backend exchanges the code and stores the
+   expiring offline access and refresh tokens encrypted at rest.
+5. Check the Shopify status in Integrations or call the authenticated
+   `GET /api/shopify/status` endpoint.
 
 ---
 
@@ -110,7 +125,8 @@ DEMO_MODE=false
 Once connected, trigger the first data sync:
 
 ```bash
-curl -X POST http://localhost:8000/api/v1/stores/{store_id}/sync
+curl -X POST http://localhost:8000/api/shopify/sync \
+  -H "Authorization: Bearer <merchant-access-token>"
 ```
 
 This pulls your product catalog and recent order history. Depending on your store size, the initial sync may take a few minutes.
@@ -124,7 +140,8 @@ This pulls your product catalog and recent order history. Depending on your stor
 - Ensure there are no leading/trailing spaces in the `.env` value
 
 ### OAuth redirect fails
-- Confirm your **Allowed redirection URL** in Shopify matches exactly: `http://localhost:8000/api/v1/shopify/callback`
+- Confirm your **Allowed redirection URL** in Shopify matches exactly:
+  `http://localhost:8000/api/shopify/oauth/callback`
 - If running behind a reverse proxy, update both the Shopify app config and `SHOPIFY_APP_URL` env var
 
 ### "Shop not found" error
@@ -145,7 +162,8 @@ FunnelLeak AI uses Shopify API version **2026-10**. This is configured via the `
 
 ## Security Notes
 
-- Access tokens are **encrypted at rest** using the `ENCRYPTION_KEY` from your `.env`
+- Access and refresh tokens are **encrypted at rest** using the `ENCRYPTION_KEY` from your `.env`
+- Expiring offline tokens are refreshed automatically before they expire; if the 90-day refresh token expires, reconnect the store
 - Tokens are never logged or exposed in API responses
 - All Shopify API calls use HTTPS
 - FunnelLeak AI requests **read-only** scopes exclusively

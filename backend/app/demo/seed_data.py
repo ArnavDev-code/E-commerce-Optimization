@@ -130,6 +130,7 @@ def seed_demo_data(db: Session, force_reset: bool = False) -> dict[str, Any]:
             qty = max(0, base_qty + (days_ago * random.choice([1, 2])) + jitter)
             snap = InventorySnapshot(
                 variant_id=variant.id,
+                location_id="demo",
                 quantity=qty,
                 snapshot_date=snap_date,
             )

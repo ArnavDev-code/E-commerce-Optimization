@@ -147,7 +147,8 @@ export const Products: React.FC = () => {
               <tbody className="divide-y divide-slate-100 font-medium text-slate-700">
                 {filtered.map((p) => {
                   const isEditing = editingId === p.id;
-                  const isLowAtc = p.atc_rate != null && p.views != null && p.views >= 50 && p.atc_rate < 2.0;
+                  const effectiveAtcRate = p.add_to_cart_rate ?? p.atc_rate;
+                  const isLowAtc = effectiveAtcRate != null && p.views != null && p.views >= 50 && Number(effectiveAtcRate) < 2.0;
 
                   return (
                     <tr key={p.id} className="hover:bg-slate-50/80 transition">
@@ -231,7 +232,7 @@ export const Products: React.FC = () => {
                             isLowAtc ? 'text-rose-600 bg-rose-50 px-1.5 py-0.5 rounded' : 'text-slate-900'
                           }`}
                         >
-                          {formatPercent(p.atc_rate, 2)}
+                          {effectiveAtcRate != null ? formatPercent(effectiveAtcRate, 2) : '—'}
                         </span>
                       </td>
                       <td className="py-3.5 px-3 text-right font-mono">{formatNumber(p.purchases)}</td>

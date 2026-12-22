@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Dict, List, Optional
 from pydantic import BaseModel, Field
 
@@ -59,7 +59,9 @@ class PostHogConnectionStatusResponse(BaseModel):
 
 
 class PostHogSyncRequest(BaseModel):
-    days: int = Field(default=30, ge=1, le=90)
+    days: int = Field(default=30, ge=1, le=365)
+    start_date: Optional[date] = None
+    end_date: Optional[date] = None
     incremental: bool = Field(default=False)
 
 

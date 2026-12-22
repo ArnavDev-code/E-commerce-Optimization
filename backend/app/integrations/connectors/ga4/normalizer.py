@@ -15,8 +15,8 @@ def parse_ga4_date(date_str: str) -> date:
     """Parse GA4 date format (YYYYMMDD) into Python date object."""
     try:
         return datetime.strptime(date_str, "%Y%m%d").date()
-    except Exception:
-        return date.today()
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Invalid GA4 report date: {date_str!r}") from exc
 
 
 def normalize_ga4_report(

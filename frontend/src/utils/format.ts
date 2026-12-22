@@ -2,12 +2,12 @@
  * Formatting helpers for currency, percentages, and metrics.
  */
 
-export function formatCurrency(amount: number | null | undefined): string {
+export function formatCurrency(amount: number | string | null | undefined, currency = 'USD'): string {
   if (amount == null) return '$0.00';
   return new Intl.NumberFormat('en-US', {
     style: 'currency',
-    currency: 'USD',
-  }).format(amount);
+    currency: currency || 'USD',
+  }).format(Number(amount));
 }
 
 export function formatPercent(val: number | null | undefined, decimals = 1): string {

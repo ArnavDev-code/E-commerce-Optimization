@@ -1,0 +1,28 @@
+# Web pixel extension for FunnelLeak AI storefront tracking.
+# Shopify CLI adds a `uid` line the first time you run `shopify app deploy`
+# (or `shopify app dev`); leave it alone after that.
+type = "web_pixel_extension"
+name = "FunnelLeak Tracking"
+runtime_context = "strict"
+
+# Events are only sent for shoppers who accepted analytics cookies.
+[customer_privacy]
+analytics = true
+marketing = false
+preferences = false
+sale_of_data = "disabled"
+
+[settings]
+type = "object"
+
+  [settings.fields.key]
+  name = "Tracking key"
+  description = "Signed per-store key. Set by FunnelLeak AI, not by hand."
+  type = "single_line_text_field"
+  validations = [{ name = "min", value = "1" }]
+
+  [settings.fields.endpoint]
+  name = "Event endpoint"
+  description = "HTTPS address that receives events. Set by FunnelLeak AI."
+  type = "single_line_text_field"
+  validations = [{ name = "min", value = "1" }]

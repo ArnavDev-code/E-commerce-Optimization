@@ -1,8 +1,11 @@
 """Tests for authentication and merchant accounts."""
 
+from typing import cast
+
 import pytest
 from fastapi import HTTPException
 from fastapi.security import HTTPAuthorizationCredentials
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.api.auth import (
@@ -16,10 +19,31 @@ from app.api.router import health_check
 from app.schemas.auth import MerchantLogin, MerchantRegister
 
 
-def test_health_check() -> None:
-    """Verify system health endpoint returns status ok."""
-    response = health_check()
-    assert response == {"status": "ok", "service": "FunnelLeak AI Backend"}
+def test_health_check_reports_database_connectivity(db: Session) -> None:
+    """Health is reported only after the configured database answers a query."""
+    response = health_check(db=db)
+    assert response["status"] == "healthy"
+    assert response["database"] == "connected"
+    assert "demo_mode" in response
+    assert response["version"] == "0.1.0"
+
+
+def test_health_check_returns_service_unavailable_when_database_fails(
+) -> None:
+    """Do not report healthy when the database query fails."""
+
+    class UnavailableDatabase:
+        def execute(self, _statement: object) -> None:
+            raise SQLAlchemyError("database unavailable")
+
+    with pytest.raises(HTTPException) as exc_info:
+        health_check(db=cast(Session, UnavailableDatabase()))
+
+    assert exc_info.value.status_code == 503
+    assert exc_info.value.detail == {
+        "status": "unhealthy",
+        "database": "unavailable",
+    }
 
 
 def test_merchant_register_and_login(db: Session) -> None:

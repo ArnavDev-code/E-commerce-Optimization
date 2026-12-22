@@ -21,10 +21,10 @@ FunnelLeak AI identifies exactly where your Shopify store is losing revenue—an
 
 | Layer      | Technology                                    |
 | ---------- | --------------------------------------------- |
-| Frontend   | React 18, TypeScript, Vite, Tailwind CSS, Recharts |
-| Backend    | Python 3.12, FastAPI, SQLAlchemy 2.0, Pandas  |
+| Frontend   | React 19, TypeScript, Vite, Tailwind CSS, Recharts |
+| Backend    | Python 3.12, FastAPI, SQLAlchemy 2.0, Pandas |
 | Database   | PostgreSQL 16 with Alembic migrations         |
-| AI         | LLM provider abstraction (OpenAI / Anthropic) with deterministic fallback |
+| AI         | Optional Gemini/OpenAI provider with deterministic fallback |
 | DevOps     | Docker Compose, hot-reload in dev             |
 
 ---
@@ -46,21 +46,37 @@ cd funnelleak-ai
 # 2. Copy environment config
 cp .env.example .env
 
-# 3. Start everything
+# 3. Generate three different values and put them in POSTGRES_PASSWORD,
+#    SECRET_KEY, and ENCRYPTION_KEY in .env, in that order:
+python -c "import secrets; print(secrets.token_hex(24))"
+python -c "import secrets; print(secrets.token_urlsafe(48))"
+python -c "import base64, secrets; print(base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())"
+
+# 4. Start everything (migrations run before the backend starts)
 docker compose up --build
 ```
 
-Open [http://localhost:5173](http://localhost:5173) — the dashboard loads with demo data automatically.
+Open [http://localhost:5173](http://localhost:5173). With `DEMO_MODE=true`,
+the dashboard loads the demo dataset. Docker Compose keeps the API keys and
+OAuth secrets in the backend container; do not put secrets in frontend variables.
+The Compose file is for local development. Use a secret manager, TLS/reverse
+proxy, production database credentials, and production OAuth URLs when deploying.
 
 ### Manual Setup
+
+Create `.env` from `.env.example` and configure the database URL, `SECRET_KEY`,
+and `ENCRYPTION_KEY` before starting the services. Run Alembic migrations before
+launching the backend; application startup does not create or alter the schema.
 
 #### Backend
 
 ```bash
 cd backend
 python -m venv venv
-source venv/Scripts/activate   # Windows
-# source venv/bin/activate     # macOS / Linux
+# Windows PowerShell:
+.\venv\Scripts\Activate.ps1
+# macOS / Linux:
+# source venv/bin/activate
 pip install -r requirements.txt
 alembic upgrade head
 uvicorn app.main:app --reload
@@ -111,10 +127,15 @@ FunnelLeak-AI/
 ├── backend/
 │   ├── app/
 │   │   ├── api/            # FastAPI route handlers
-│   │   ├── core/           # Config, security, dependencies
+│   │   ├── demo/           # Demo fixtures and seeding
+│   │   ├── engine/         # Analytics, leak detection, diagnosis, CRO evidence
+│   │   ├── integrations/   # Connector registry and provider clients
+│   │   ├── llm/            # Gemini/OpenAI providers and fallback
 │   │   ├── models/         # SQLAlchemy ORM models
 │   │   ├── schemas/        # Pydantic request/response schemas
-│   │   ├── services/       # Business logic layer
+│   │   ├── shopify/        # Shopify OAuth, sync, tokens, webhooks
+│   │   ├── utils/          # Security and statistics helpers
+│   │   ├── config.py       # Central environment configuration
 │   │   └── main.py         # Application entry point
 │   ├── alembic/            # Database migrations
 │   ├── tests/              # Backend test suite
@@ -122,11 +143,12 @@ FunnelLeak-AI/
 │   └── requirements.txt
 ├── frontend/
 │   ├── src/
-│   │   ├── components/     # React UI components
-│   │   ├── pages/          # Route-level page components
-│   │   ├── hooks/          # Custom React hooks
-│   │   ├── services/       # API client layer
-│   │   └── types/          # TypeScript type definitions
+│   │   ├── api/            # API client
+│   │   ├── components/     # Shared and integration UI
+│   │   ├── context/        # Authentication context
+│   │   ├── pages/          # Route-level views and tests
+│   │   ├── types/          # TypeScript type definitions
+│   │   └── utils/          # Formatting helpers
 │   ├── Dockerfile
 │   └── package.json
 ├── docs/                   # Setup guides and API reference
@@ -141,26 +163,35 @@ FunnelLeak-AI/
 
 See [`.env.example`](.env.example) for all available configuration options, including:
 
-- Database connection
+- Database connection and PostgreSQL credentials
+- Application environment, JWT signing key, access-token lifetime, and Fernet encryption key
 - Shopify API credentials and OAuth configuration
-- GA4 service account and property ID
-- LLM provider selection (OpenAI, Anthropic, or deterministic fallback)
-- Encryption key for securing stored credentials
+- GA4 OAuth credentials (the legacy service-account settings are unused by the active OAuth connector)
+- Google Ads OAuth credentials and API configuration
+- Meta app credentials and API configuration
+- LLM provider selection and optional Gemini key/model
+
+PostHog credentials are entered through the authenticated Integrations page,
+then encrypted in the database; they are not environment variables.
 
 ---
 
 ## Development Phases
 
-| Phase | Description                        | Status         |
-| ----- | ---------------------------------- | -------------- |
-| 1     | Foundation & Data Models           | ✅ Complete    |
-| 2     | Shopify Integration & Data Sync    | 🔲 Planned     |
-| 3     | Analytics Pipeline                 | 🔲 Planned     |
-| 4     | Leak Detection Engine              | 🔲 Planned     |
-| 5     | AI Recommendations                 | 🔲 Planned     |
-| 6     | Frontend Dashboard                 | 🔲 Planned     |
-| 7     | GA4 Integration                    | 🔲 Planned     |
-| 8     | Polish, Testing & Deployment       | 🔲 Planned     |
+| Area | Current implementation status |
+| ---- | ----------------------------- |
+| Foundation, models, and auth | Implemented; backend suite passes locally |
+| Shopify OAuth, sync, and webhooks | Implemented; requires live merchant/OAuth validation |
+| Analytics (GA4, PostHog, Mixpanel, ads) | Connectors and analytics engine implemented; provider access not live-validated |
+| Leak detection and diagnosis | Deterministic product rules plus store-level GA4/PostHog funnel checks; no automatic campaign-to-product attribution |
+| AI CRO recommendations | Consent-gated Gemini with validated structured output and deterministic fallback; live Gemini access not validated |
+| CRO experiments | Merchant-scoped experiment tracking and measured outcome entry; significance is not inferred |
+| Frontend dashboard and integrations UI | Implemented; recommendations now run evaluation and provide evidence-aware empty states |
+| Infrastructure and release readiness | In progress; configure production secrets, validate with Docker/PostgreSQL and external accounts |
+
+Implementation is not proof of external provider access. See the
+[integration readiness matrix](docs/integration-readiness.md) for per-provider
+credentials, permissions, endpoints, persistence, error handling, and validation status.
 
 ---
 
@@ -168,6 +199,8 @@ See [`.env.example`](.env.example) for all available configuration options, incl
 
 - [Shopify Integration Setup](docs/shopify-setup.md)
 - [GA4 Integration Setup](docs/ga4-setup.md)
+- [Advertising and Gemini Setup](docs/ads-and-gemini-setup.md)
+- [Integration Readiness Matrix](docs/integration-readiness.md)
 - [API Reference](docs/api-reference.md)
 
 ---

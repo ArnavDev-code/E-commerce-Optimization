@@ -5,7 +5,7 @@ import sys
 from logging.config import fileConfig
 
 from alembic import context
-from sqlalchemy import engine_from_config, pool
+from sqlalchemy import engine_from_config, pool, text
 
 # Ensure app package is importable
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
@@ -39,6 +39,23 @@ def run_migrations_offline() -> None:
         context.run_migrations()
 
 
+def _widen_version_column(connection) -> None:
+    """Revision IDs here are longer than Alembic's default 32-character column.
+
+    SQLite ignores column lengths, but PostgreSQL rejects the stamp. Create or
+    widen the version table first so a fresh database can migrate.
+    """
+    connection.execute(
+        text(
+            "CREATE TABLE IF NOT EXISTS alembic_version ("
+            "version_num VARCHAR(255) NOT NULL, "
+            "CONSTRAINT alembic_version_pkc PRIMARY KEY (version_num))"
+        )
+    )
+    connection.execute(text("ALTER TABLE alembic_version ALTER COLUMN version_num TYPE VARCHAR(255)"))
+    connection.commit()
+
+
 def run_migrations_online() -> None:
     """Run migrations in 'online' mode."""
     connectable = engine_from_config(
@@ -48,6 +65,8 @@ def run_migrations_online() -> None:
     )
 
     with connectable.connect() as connection:
+        if connection.dialect.name == "postgresql":
+            _widen_version_column(connection)
         context.configure(
             connection=connection, target_metadata=target_metadata
         )
