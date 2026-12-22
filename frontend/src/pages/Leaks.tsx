@@ -168,7 +168,19 @@ export const Leaks: React.FC = () => {
             {loading ? (
               <div className="p-8 text-center text-xs text-slate-400">Loading detected leaks...</div>
             ) : filteredLeaks.length === 0 ? (
-              <div className="p-8 text-center text-xs text-slate-500">No revenue leaks found matching criteria.</div>
+              <div className="flex flex-col items-center gap-2 p-8 text-center">
+                <span className="flex h-10 w-10 items-center justify-center rounded-full bg-emerald-50 text-emerald-600">
+                  <CheckCircle2 className="h-5 w-5" />
+                </span>
+                <p className="text-sm font-semibold text-slate-800">
+                  {leaks.length === 0 ? 'No leaks detected yet' : 'Nothing at this severity'}
+                </p>
+                <p className="max-w-xs text-xs leading-relaxed text-slate-500">
+                  {leaks.length === 0
+                    ? 'Leaks need enough visitor data to be reliable. Run detection after your store has traffic, or add a visitor-data source in Integrations.'
+                    : 'Try a different severity filter to see the other leaks.'}
+                </p>
+              </div>
             ) : (
               filteredLeaks.map((l) => {
                 const badge = getSeverityBadge(l.severity);
@@ -469,7 +481,11 @@ export const Leaks: React.FC = () => {
               )}
             </div>
           ) : (
-            <div className="p-12 text-center text-xs text-slate-400">Select a revenue leak on the left to inspect.</div>
+            <div className="flex flex-col items-center gap-2 p-12 text-center">
+              <Brain className="h-7 w-7 text-slate-300" />
+              <p className="text-sm font-medium text-slate-600">Pick a leak to see the evidence and a suggested fix</p>
+              <p className="text-xs text-slate-400">Details and the AI diagnosis show up here.</p>
+            </div>
           )}
         </div>
       </div>

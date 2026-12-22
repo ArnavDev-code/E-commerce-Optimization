@@ -8,7 +8,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.database import Base
@@ -89,13 +89,16 @@ def erase_store_data(db: Session, store: ConnectedStore) -> None:
         if "store_id" in table.columns:
             belongs[table] = table.c.store_id == store.id
             continue
-        for fk in table.foreign_keys:
-            parent = fk.column.table
-            if parent in belongs:
-                belongs[table] = table.c[fk.parent.name].in_(
-                    select(fk.column).where(belongs[parent])
-                )
-                break
+        # A child can have several parents (an order line points at its order and,
+        # optionally, a product and variant). Match through any of them: following only
+        # one would miss rows where that link is empty.
+        conditions = [
+            table.c[fk.parent.name].in_(select(fk.column).where(belongs[fk.column.table]))
+            for fk in table.foreign_keys
+            if fk.column.table in belongs
+        ]
+        if conditions:
+            belongs[table] = or_(*conditions)
     for table in reversed(Base.metadata.sorted_tables):
         if table in belongs:
             db.execute(delete(table).where(belongs[table]))

@@ -85,6 +85,11 @@ def authorize_store(
     db: Session = Depends(get_db),
 ) -> ShopifyAuthorizeResponse:
     """Generate a signed Shopify OAuth authorization URL for the merchant."""
+    if not settings.SHOPIFY_API_KEY or not settings.SHOPIFY_API_SECRET:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Shopify is not set up on this server yet. The administrator needs to add the Shopify app key and secret.",
+        )
     try:
         normalized_shop = normalize_shop_domain(payload.shop)
     except ValueError as exc:

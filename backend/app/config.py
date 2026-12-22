@@ -105,7 +105,8 @@ class Settings(BaseModel):
         default_factory=lambda: os.getenv("SHOPIFY_API_VERSION", "2026-10")
     )
     SHOPIFY_REDIRECT_URI: str = Field(
-        default_factory=lambda: os.getenv("SHOPIFY_REDIRECT_URI", "http://localhost:8000/api/shopify/oauth/callback")
+        default_factory=lambda: os.getenv("SHOPIFY_REDIRECT_URI")
+        or f"{_render_url() or 'http://localhost:8000'}/api/shopify/oauth/callback"
     )
     FRONTEND_URL: str = Field(
         default_factory=lambda: os.getenv("FRONTEND_URL") or _render_url() or "http://localhost:5173"

@@ -350,199 +350,6 @@ export const Dashboard: React.FC = () => {
         </div>
       )}
 
-      <section className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
-          <div>
-            <h2 className="text-base font-bold text-slate-900">Advertising performance</h2>
-            <p className="text-xs text-slate-500 mt-1">
-              Platform-reported attribution is separate from Shopify-verified orders and revenue.
-            </p>
-          </div>
-          {adsData && (
-            <span className="text-[11px] text-slate-500">
-              {adsData.period_start} to {adsData.period_end}
-            </span>
-          )}
-        </div>
-        {adsError ? (
-          <p role="alert" className="text-xs text-rose-700">{adsError}</p>
-        ) : !adsData ? (
-          <p className="text-xs text-slate-500">Loading advertising performance…</p>
-        ) : !adsData.google_ads.available && !adsData.meta_ads.available ? (
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <p className="text-xs text-slate-500">No advertising performance is available for this period.</p>
-            <Link to="/integrations" className="text-xs font-semibold text-blue-600 hover:underline">
-              Connect Google Ads or Meta Ads
-            </Link>
-          </div>
-        ) : (
-          <>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-              {[adsData.google_ads, adsData.meta_ads].map((platform) => (
-                <div key={platform.provider} className="rounded-lg border border-slate-200 bg-slate-50 p-3">
-                  <h3 className="text-xs font-bold text-slate-800">{platform.display_name}</h3>
-                  {platform.available ? (
-                    <>
-                      <p className="text-lg font-bold text-slate-900 mt-1">
-                        {platform.spend != null
-                          ? formatCurrency(platform.spend, platform.currency)
-                          : 'Unavailable'}
-                        <span className="text-[10px] font-medium text-slate-500"> spend</span>
-                      </p>
-                      <p className="text-[11px] text-slate-600 mt-1">
-                        {platform.impressions != null ? formatNumber(platform.impressions) : 'Unavailable'} impressions
-                        {' · '}{platform.clicks != null ? formatNumber(platform.clicks) : 'Unavailable'} clicks
-                      </p>
-                      <p className="text-[11px] text-slate-600 mt-1">
-                        CTR: {platform.ctr != null ? `${platform.ctr}%` : 'Unavailable'}
-                        {' · '}CPC: {platform.cpc != null
-                          ? formatCurrency(platform.cpc, platform.currency)
-                          : 'Unavailable'}
-                      </p>
-                      <p className="text-[11px] text-slate-600">
-                        Platform-attributed ROAS: {platform.platform_roas != null
-                          ? `${platform.platform_roas}x`
-                          : 'Unavailable'}
-                      </p>
-                      <p className="text-[11px] text-slate-600 mt-1">
-                        Attributed conversions: {platform.attributed_conversions ?? 'Unavailable'}
-                      </p>
-                      <p className="text-[11px] text-slate-600">
-                        Attributed value: {platform.attributed_conversion_value != null
-                          ? formatCurrency(platform.attributed_conversion_value, platform.currency)
-                          : 'Unavailable'}
-                        {platform.attribution_window ? ` · ${platform.attribution_window}` : ''}
-                      </p>
-                    </>
-                  ) : (
-                    <p className="text-xs text-slate-500 mt-2">No synced data</p>
-                  )}
-                </div>
-              ))}
-              <div className="rounded-lg border border-blue-200 bg-blue-50 p-3">
-                <h3 className="text-xs font-bold text-blue-900">Combined spend</h3>
-                <p className="text-lg font-bold text-blue-900 mt-1">
-                  {adsData.total_ad_spend != null
-                    ? formatCurrency(adsData.total_ad_spend, adsData.shopify_currency)
-                    : 'Unavailable'}
-                </p>
-                <p className="text-[11px] text-blue-800">
-                  Store MER: {adsData.store_mer != null ? `${adsData.store_mer}x` : 'Unavailable'}
-                  {' · '}Shopify revenue / ad spend
-                </p>
-                <p className="text-[11px] text-blue-800 mt-1">
-                  Contribution profit after ad spend: {adsData.contribution_profit_after_ad_spend != null
-                    ? formatCurrency(adsData.contribution_profit_after_ad_spend, adsData.shopify_currency)
-                    : 'Unavailable'}
-                </p>
-                {!adsData.currencies_aligned && adsData.currency_note && (
-                  <p className="text-[10px] text-amber-800 mt-1">{adsData.currency_note}</p>
-                )}
-              </div>
-              <div className="rounded-lg border border-slate-200 bg-white p-3">
-                <h3 className="text-xs font-bold text-slate-800">Aggregate traffic</h3>
-                <p className="text-[11px] text-slate-600 mt-2">
-                  CTR: {adsData.blended_ctr != null ? `${adsData.blended_ctr}%` : 'Unavailable'}
-                  {' · '}CPC: {adsData.blended_cpc != null
-                    ? formatCurrency(adsData.blended_cpc, adsData.shopify_currency)
-                    : 'Unavailable'}
-                </p>
-                <p className="text-[10px] text-slate-500 mt-2">
-                  Attributed results are not Shopify purchases.
-                </p>
-              </div>
-            </div>
-            {adsData.campaigns.length > 0 && (
-              <div className="overflow-x-auto border border-slate-200 rounded-lg">
-                <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-50 text-slate-500">
-                    <tr>
-                      <th className="px-3 py-2">Platform / Campaign</th>
-                      <th className="px-3 py-2">Spend</th>
-                      <th className="px-3 py-2">Clicks</th>
-                      <th className="px-3 py-2">CTR</th>
-                      <th className="px-3 py-2">CPC</th>
-                      <th className="px-3 py-2">Attributed conversions</th>
-                      <th className="px-3 py-2">Attributed value</th>
-                      <th className="px-3 py-2">Platform ROAS</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {adsData.campaigns.slice(0, 10).map((campaign) => (
-                      <tr key={`${campaign.provider}:${campaign.ad_account_id}:${campaign.campaign_id}`}>
-                        <td className="px-3 py-2">
-                          <span className="block font-semibold text-slate-800">{campaign.campaign_name}</span>
-                          <span className="text-[10px] text-slate-500">{campaign.provider.replace('_', ' ')}</span>
-                        </td>
-                        <td className="px-3 py-2">
-                          {campaign.spend != null
-                            ? formatCurrency(campaign.spend, campaign.currency)
-                            : 'Unavailable'}
-                        </td>
-                        <td className="px-3 py-2">{campaign.clicks ?? 'Unavailable'}</td>
-                        <td className="px-3 py-2">{campaign.ctr != null ? `${campaign.ctr}%` : 'Unavailable'}</td>
-                        <td className="px-3 py-2">
-                          {campaign.cpc != null
-                            ? formatCurrency(campaign.cpc, campaign.currency)
-                            : 'Unavailable'}
-                        </td>
-                        <td className="px-3 py-2">{campaign.attributed_conversions ?? 'Unavailable'}</td>
-                        <td className="px-3 py-2">
-                          {campaign.attributed_conversion_value != null
-                            ? formatCurrency(campaign.attributed_conversion_value, campaign.currency)
-                            : 'Unavailable'}
-                        </td>
-                        <td className="px-3 py-2">
-                          {campaign.platform_roas != null ? `${campaign.platform_roas}x` : 'Unavailable'}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-            {adsData.daily_trends.length > 0 && (
-              <div className="h-52 rounded-lg border border-slate-200 p-3">
-                <h3 className="text-xs font-bold text-slate-800 mb-2">Daily advertising spend</h3>
-                <ResponsiveContainer width="100%" height="85%">
-                  <AreaChart
-                    data={adsData.daily_trends.map((point) => ({
-                      ...point,
-                      day: point.date.slice(5),
-                      google_ads_spend: point.google_ads_spend ?? null,
-                      meta_ads_spend: point.meta_ads_spend ?? null,
-                    }))}
-                  >
-                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                    <XAxis dataKey="day" tick={{ fontSize: 10 }} />
-                    <YAxis tick={{ fontSize: 10 }} />
-                    <Tooltip />
-                    <Area
-                      type="monotone"
-                      dataKey="google_ads_spend"
-                      name={`Google Ads (${adsData.google_ads.currency})`}
-                      stroke="#2563eb"
-                      fill="#2563eb"
-                      fillOpacity={0.12}
-                      connectNulls={false}
-                    />
-                    <Area
-                      type="monotone"
-                      dataKey="meta_ads_spend"
-                      name={`Meta Ads (${adsData.meta_ads.currency})`}
-                      stroke="#7c3aed"
-                      fill="#7c3aed"
-                      fillOpacity={0.12}
-                      connectNulls={false}
-                    />
-                  </AreaChart>
-                </ResponsiveContainer>
-              </div>
-            )}
-          </>
-        )}
-      </section>
-
       {/* First-run guide (hidden for the demo and once everything is done) */}
       <GetStarted data={data} />
 
@@ -956,6 +763,200 @@ export const Dashboard: React.FC = () => {
           )}
         </div>
       </div>
+
+      {/* Advertising performance (below the core metrics; empty until ads are connected) */}
+      <section className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
+          <div>
+            <h2 className="text-base font-bold text-slate-900">Advertising performance</h2>
+            <p className="text-xs text-slate-500 mt-1">
+              Platform-reported attribution is separate from Shopify-verified orders and revenue.
+            </p>
+          </div>
+          {adsData && (
+            <span className="text-[11px] text-slate-500">
+              {adsData.period_start} to {adsData.period_end}
+            </span>
+          )}
+        </div>
+        {adsError ? (
+          <p role="alert" className="text-xs text-rose-700">{adsError}</p>
+        ) : !adsData ? (
+          <p className="text-xs text-slate-500">Loading advertising performance…</p>
+        ) : !adsData.google_ads.available && !adsData.meta_ads.available ? (
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <p className="text-xs text-slate-500">No advertising performance is available for this period.</p>
+            <Link to="/integrations" className="text-xs font-semibold text-blue-600 hover:underline">
+              Connect Google Ads or Meta Ads
+            </Link>
+          </div>
+        ) : (
+          <>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              {[adsData.google_ads, adsData.meta_ads].map((platform) => (
+                <div key={platform.provider} className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+                  <h3 className="text-xs font-bold text-slate-800">{platform.display_name}</h3>
+                  {platform.available ? (
+                    <>
+                      <p className="text-lg font-bold text-slate-900 mt-1">
+                        {platform.spend != null
+                          ? formatCurrency(platform.spend, platform.currency)
+                          : 'Unavailable'}
+                        <span className="text-[10px] font-medium text-slate-500"> spend</span>
+                      </p>
+                      <p className="text-[11px] text-slate-600 mt-1">
+                        {platform.impressions != null ? formatNumber(platform.impressions) : 'Unavailable'} impressions
+                        {' · '}{platform.clicks != null ? formatNumber(platform.clicks) : 'Unavailable'} clicks
+                      </p>
+                      <p className="text-[11px] text-slate-600 mt-1">
+                        CTR: {platform.ctr != null ? `${platform.ctr}%` : 'Unavailable'}
+                        {' · '}CPC: {platform.cpc != null
+                          ? formatCurrency(platform.cpc, platform.currency)
+                          : 'Unavailable'}
+                      </p>
+                      <p className="text-[11px] text-slate-600">
+                        Platform-attributed ROAS: {platform.platform_roas != null
+                          ? `${platform.platform_roas}x`
+                          : 'Unavailable'}
+                      </p>
+                      <p className="text-[11px] text-slate-600 mt-1">
+                        Attributed conversions: {platform.attributed_conversions ?? 'Unavailable'}
+                      </p>
+                      <p className="text-[11px] text-slate-600">
+                        Attributed value: {platform.attributed_conversion_value != null
+                          ? formatCurrency(platform.attributed_conversion_value, platform.currency)
+                          : 'Unavailable'}
+                        {platform.attribution_window ? ` · ${platform.attribution_window}` : ''}
+                      </p>
+                    </>
+                  ) : (
+                    <p className="text-xs text-slate-500 mt-2">No synced data</p>
+                  )}
+                </div>
+              ))}
+              <div className="rounded-lg border border-blue-200 bg-blue-50 p-3">
+                <h3 className="text-xs font-bold text-blue-900">Combined spend</h3>
+                <p className="text-lg font-bold text-blue-900 mt-1">
+                  {adsData.total_ad_spend != null
+                    ? formatCurrency(adsData.total_ad_spend, adsData.shopify_currency)
+                    : 'Unavailable'}
+                </p>
+                <p className="text-[11px] text-blue-800">
+                  Store MER: {adsData.store_mer != null ? `${adsData.store_mer}x` : 'Unavailable'}
+                  {' · '}Shopify revenue / ad spend
+                </p>
+                <p className="text-[11px] text-blue-800 mt-1">
+                  Contribution profit after ad spend: {adsData.contribution_profit_after_ad_spend != null
+                    ? formatCurrency(adsData.contribution_profit_after_ad_spend, adsData.shopify_currency)
+                    : 'Unavailable'}
+                </p>
+                {!adsData.currencies_aligned && adsData.currency_note && (
+                  <p className="text-[10px] text-amber-800 mt-1">{adsData.currency_note}</p>
+                )}
+              </div>
+              <div className="rounded-lg border border-slate-200 bg-white p-3">
+                <h3 className="text-xs font-bold text-slate-800">Aggregate traffic</h3>
+                <p className="text-[11px] text-slate-600 mt-2">
+                  CTR: {adsData.blended_ctr != null ? `${adsData.blended_ctr}%` : 'Unavailable'}
+                  {' · '}CPC: {adsData.blended_cpc != null
+                    ? formatCurrency(adsData.blended_cpc, adsData.shopify_currency)
+                    : 'Unavailable'}
+                </p>
+                <p className="text-[10px] text-slate-500 mt-2">
+                  Attributed results are not Shopify purchases.
+                </p>
+              </div>
+            </div>
+            {adsData.campaigns.length > 0 && (
+              <div className="overflow-x-auto border border-slate-200 rounded-lg">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 text-slate-500">
+                    <tr>
+                      <th className="px-3 py-2">Platform / Campaign</th>
+                      <th className="px-3 py-2">Spend</th>
+                      <th className="px-3 py-2">Clicks</th>
+                      <th className="px-3 py-2">CTR</th>
+                      <th className="px-3 py-2">CPC</th>
+                      <th className="px-3 py-2">Attributed conversions</th>
+                      <th className="px-3 py-2">Attributed value</th>
+                      <th className="px-3 py-2">Platform ROAS</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {adsData.campaigns.slice(0, 10).map((campaign) => (
+                      <tr key={`${campaign.provider}:${campaign.ad_account_id}:${campaign.campaign_id}`}>
+                        <td className="px-3 py-2">
+                          <span className="block font-semibold text-slate-800">{campaign.campaign_name}</span>
+                          <span className="text-[10px] text-slate-500">{campaign.provider.replace('_', ' ')}</span>
+                        </td>
+                        <td className="px-3 py-2">
+                          {campaign.spend != null
+                            ? formatCurrency(campaign.spend, campaign.currency)
+                            : 'Unavailable'}
+                        </td>
+                        <td className="px-3 py-2">{campaign.clicks ?? 'Unavailable'}</td>
+                        <td className="px-3 py-2">{campaign.ctr != null ? `${campaign.ctr}%` : 'Unavailable'}</td>
+                        <td className="px-3 py-2">
+                          {campaign.cpc != null
+                            ? formatCurrency(campaign.cpc, campaign.currency)
+                            : 'Unavailable'}
+                        </td>
+                        <td className="px-3 py-2">{campaign.attributed_conversions ?? 'Unavailable'}</td>
+                        <td className="px-3 py-2">
+                          {campaign.attributed_conversion_value != null
+                            ? formatCurrency(campaign.attributed_conversion_value, campaign.currency)
+                            : 'Unavailable'}
+                        </td>
+                        <td className="px-3 py-2">
+                          {campaign.platform_roas != null ? `${campaign.platform_roas}x` : 'Unavailable'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            {adsData.daily_trends.length > 0 && (
+              <div className="h-52 rounded-lg border border-slate-200 p-3">
+                <h3 className="text-xs font-bold text-slate-800 mb-2">Daily advertising spend</h3>
+                <ResponsiveContainer width="100%" height="85%">
+                  <AreaChart
+                    data={adsData.daily_trends.map((point) => ({
+                      ...point,
+                      day: point.date.slice(5),
+                      google_ads_spend: point.google_ads_spend ?? null,
+                      meta_ads_spend: point.meta_ads_spend ?? null,
+                    }))}
+                  >
+                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                    <XAxis dataKey="day" tick={{ fontSize: 10 }} />
+                    <YAxis tick={{ fontSize: 10 }} />
+                    <Tooltip />
+                    <Area
+                      type="monotone"
+                      dataKey="google_ads_spend"
+                      name={`Google Ads (${adsData.google_ads.currency})`}
+                      stroke="#2563eb"
+                      fill="#2563eb"
+                      fillOpacity={0.12}
+                      connectNulls={false}
+                    />
+                    <Area
+                      type="monotone"
+                      dataKey="meta_ads_spend"
+                      name={`Meta Ads (${adsData.meta_ads.currency})`}
+                      stroke="#7c3aed"
+                      fill="#7c3aed"
+                      fillOpacity={0.12}
+                      connectNulls={false}
+                    />
+                  </AreaChart>
+                </ResponsiveContainer>
+              </div>
+            )}
+          </>
+        )}
+      </section>
 
       {/* Product Intelligence Table */}
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
