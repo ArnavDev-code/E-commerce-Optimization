@@ -363,16 +363,16 @@ class GA4Connector(BaseConnector):
                 "token_expired": False,
             }
 
-        token_expired = False
-        if conn.token_expiry:
+        token_expired = conn.connection_status == "expired"
+        if not token_expired and conn.token_expiry:
             expiry = conn.token_expiry
             if expiry.tzinfo is None:
                 expiry = expiry.replace(tzinfo=timezone.utc)
-            token_expired = expiry <= datetime.now(timezone.utc)
+            token_expired = expiry <= datetime.now(timezone.utc) and not conn.encrypted_refresh_token
 
         return {
-            "is_connected": conn.connection_status == "connected",
-            "connection_status": conn.connection_status,
+            "is_connected": conn.connection_status == "connected" and not token_expired,
+            "connection_status": "expired" if token_expired else conn.connection_status,
             "provider_property_id": conn.provider_property_id,
             "provider_property_name": conn.provider_property_name,
             "last_validated_at": conn.last_validated_at,

@@ -35,6 +35,7 @@ export const Recommendations: React.FC = () => {
     'not_run' | 'insufficient_data' | 'no_leaks' | 'no_recommendations' | null
   >('not_run');
   const [savingConsent, setSavingConsent] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   // Note editing state
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
@@ -85,14 +86,15 @@ export const Recommendations: React.FC = () => {
 
   const handleConsentChange = async (consented: boolean) => {
     setSavingConsent(true);
+    setActionError(null);
     try {
       const result = await api.put<{ ai_data_consent: boolean; gemini_enabled: boolean }>('/recommendations/consent', {
         ai_data_consent: consented,
       });
       setAiConsent(result.ai_data_consent);
       setGeminiEnabled(result.gemini_enabled);
-    } catch (err: any) {
-      alert(err.message || 'Failed to update AI data consent');
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to update AI data consent');
     } finally {
       setSavingConsent(false);
     }
@@ -100,6 +102,7 @@ export const Recommendations: React.FC = () => {
 
   const handleGenerate = async () => {
     setGenerating(true);
+    setActionError(null);
     try {
       const refreshed = await api.post<Recommendation[]>('/recommendations/generate', {});
       setRecommendations(refreshed);
@@ -115,14 +118,15 @@ export const Recommendations: React.FC = () => {
             : 'not_run',
         );
       }
-    } catch (err: any) {
-      alert(err.message || 'Error generating recommendations');
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Error generating recommendations');
     } finally {
       setGenerating(false);
     }
   };
 
   const handleStartExperiment = async (recommendation: Recommendation) => {
+    setActionError(null);
     try {
       const experiment = await api.post<Experiment>('/experiments', {
         recommendation_id: recommendation.id,
@@ -133,12 +137,13 @@ export const Recommendations: React.FC = () => {
         ),
       );
       navigate('/experiments', { state: { experimentId: experiment.id } });
-    } catch (err: any) {
-      alert(err.message || 'Failed to start experiment');
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to start experiment');
     }
   };
 
   const handleStatusUpdate = async (id: string, newStatus: string) => {
+    setActionError(null);
     try {
       const updated = await api.patch<Recommendation>(`/recommendations/${id}/status`, {
         status: newStatus,
@@ -146,12 +151,13 @@ export const Recommendations: React.FC = () => {
       setRecommendations((prev) =>
         prev.map((r) => (r.id === id ? updated : r))
       );
-    } catch (err: any) {
-      alert(err.message || 'Error updating recommendation status');
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Error updating recommendation status');
     }
   };
 
   const handleSaveNotes = async (id: string) => {
+    setActionError(null);
     try {
       const updated = await api.patch<Recommendation>(`/recommendations/${id}/status`, {
         status: recommendations.find((r) => r.id === id)?.status || 'new',
@@ -161,8 +167,8 @@ export const Recommendations: React.FC = () => {
         prev.map((r) => (r.id === id ? updated : r))
       );
       setEditingNoteId(null);
-    } catch (err: any) {
-      alert(err.message || 'Error saving notes');
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Error saving notes');
     }
   };
 
@@ -222,6 +228,22 @@ export const Recommendations: React.FC = () => {
       </div>
 
       <AppSuggestions />
+
+      {actionError && (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-800"
+        >
+          <span>{actionError}</span>
+          <button
+            type="button"
+            onClick={() => setActionError(null)}
+            className="text-rose-600 hover:text-rose-800 font-semibold"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       <section className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -492,16 +514,21 @@ export const Recommendations: React.FC = () => {
                         {/* Status Badge */}
                         <span
                           className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
-                            rec.status === 'accepted' || rec.status === 'approved'
+                            rec.status === 'accepted' ||
+                            rec.status === 'approved' ||
+                            rec.status === 'completed' ||
+                            rec.status === 'implemented'
                               ? 'bg-emerald-100 text-emerald-800'
                               : rec.status === 'rejected'
                               ? 'bg-slate-100 text-slate-500 line-through'
-                              : rec.status === 'in_progress'
+                              : rec.status === 'archived'
+                              ? 'bg-slate-100 text-slate-500'
+                              : rec.status === 'in_progress' || rec.status === 'experiment_running'
                               ? 'bg-blue-100 text-blue-800'
                               : 'bg-indigo-50 text-indigo-700'
                           }`}
                         >
-                          {rec.status}
+                          {rec.status.replace(/_/g, ' ')}
                         </span>
                       </div>
 
@@ -515,7 +542,7 @@ export const Recommendations: React.FC = () => {
                           <span>Target: <strong className="text-slate-700">{rec.product_title}</strong></span>
                           {rec.product_price && (
                             <span className="font-mono text-slate-600">
-                              (${Number(rec.product_price).toFixed(2)})
+                              ({formatCurrency(Number(rec.product_price))})
                             </span>
                           )}
                         </div>

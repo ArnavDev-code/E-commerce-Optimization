@@ -136,8 +136,9 @@ def get_current_store(
 @router.post("/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
 def register(payload: MerchantRegister, db: Session = Depends(get_db)) -> TokenResponse:
     """Register a new merchant and create a default store placeholder."""
+    normalized_email = payload.email.strip().lower()
     existing = db.execute(
-        select(Merchant).where(Merchant.email == payload.email)
+        select(Merchant).where(func.lower(Merchant.email) == normalized_email)
     ).scalar_one_or_none()
 
     if existing:
@@ -147,9 +148,9 @@ def register(payload: MerchantRegister, db: Session = Depends(get_db)) -> TokenR
         )
 
     merchant = Merchant(
-        email=payload.email,
+        email=normalized_email,
         password_hash=hash_password(payload.password),
-        name=payload.name or payload.email.split("@")[0],
+        name=payload.name or normalized_email.split("@")[0],
         is_demo=False,
     )
     db.add(merchant)
@@ -264,7 +265,7 @@ def resend_verification(
 @router.post("/login", response_model=TokenResponse)
 def login(payload: MerchantLogin, db: Session = Depends(get_db)) -> TokenResponse:
     """Authenticate merchant with email and password."""
-    key = payload.email.lower()
+    key = payload.email.strip().lower()
     cutoff = time.monotonic() - LOGIN_WINDOW_SECONDS
     failures = [moment for moment in _failed_logins.get(key, []) if moment > cutoff]
     if len(failures) >= MAX_FAILED_LOGINS:
@@ -274,7 +275,7 @@ def login(payload: MerchantLogin, db: Session = Depends(get_db)) -> TokenRespons
         )
 
     merchant = db.execute(
-        select(Merchant).where(Merchant.email == payload.email)
+        select(Merchant).where(func.lower(Merchant.email) == key)
     ).scalar_one_or_none()
 
     if not merchant or not verify_password(payload.password, merchant.password_hash):
