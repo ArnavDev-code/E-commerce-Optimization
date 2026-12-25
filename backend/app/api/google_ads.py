@@ -168,7 +168,7 @@ def list_google_ads_accounts(
     try:
         raw_accounts = connector.discover_resources()
     except GoogleAdsAuthError as exc:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
     except GoogleAdsRateLimitError as exc:
         raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc))
     except GoogleAdsClientError as exc:
@@ -207,7 +207,7 @@ def select_google_ads_account(
             None,
         )
     except GoogleAdsAuthError as exc:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
     except GoogleAdsRateLimitError as exc:
         raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc))
     except GoogleAdsClientError as exc:

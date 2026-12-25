@@ -142,7 +142,8 @@ def test_connect_rejects_bad_credentials_and_bad_input(db: Session) -> None:
     with patch.object(MixpanelClient, "test_connection", side_effect=MixpanelAuthError("Invalid secret")):
         with pytest.raises(HTTPException) as exc:
             connect_mixpanel(_payload(), store, db)
-    assert exc.value.status_code == 401
+    # Not 401: the web app reads that as its own session expiring and signs the merchant out.
+    assert exc.value.status_code == 400
     with pytest.raises(HTTPException) as exc:
         connect_mixpanel(_payload(project_id="abc"), store, db)
     assert exc.value.status_code == 400

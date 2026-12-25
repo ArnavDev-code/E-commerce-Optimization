@@ -162,7 +162,7 @@ def list_meta_ads_accounts(
     try:
         raw_accounts = connector.discover_resources()
     except MetaAdsAuthError as exc:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
     except MetaAdsRateLimitError as exc:
         raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc))
     except MetaAdsClientError as exc:
@@ -196,7 +196,7 @@ def select_meta_ads_account(
             None,
         )
     except MetaAdsAuthError as exc:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
     except MetaAdsRateLimitError as exc:
         raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc))
     except MetaAdsClientError as exc:

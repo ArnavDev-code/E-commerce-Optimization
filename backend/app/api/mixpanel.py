@@ -38,7 +38,7 @@ router = APIRouter(prefix="/integrations/mixpanel", tags=["Integrations"])
 
 def _http_error(exc: MixpanelClientError, default_status: int) -> HTTPException:
     if isinstance(exc, MixpanelAuthError):
-        code = status.HTTP_401_UNAUTHORIZED
+        code = status.HTTP_400_BAD_REQUEST
     elif isinstance(exc, MixpanelRateLimitError):
         code = status.HTTP_429_TOO_MANY_REQUESTS
     else:

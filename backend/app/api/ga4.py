@@ -228,7 +228,7 @@ def select_ga4_property(
         discovered = connector.discover_resources()
     except GA4ClientError as exc:
         error_status = (
-            status.HTTP_401_UNAUTHORIZED
+            status.HTTP_400_BAD_REQUEST
             if exc.status_code == status.HTTP_401_UNAUTHORIZED
             else status.HTTP_403_FORBIDDEN
             if exc.status_code == status.HTTP_403_FORBIDDEN
