@@ -190,14 +190,28 @@ class MetaAdsConnector(BaseConnector):
                 records_synced=records_count,
                 details={"ad_account_id": conn.provider_property_id, "incremental": incremental},
             )
-        except (MetaAdsAuthError, MetaAdsRateLimitError, MetaAdsClientError) as exc:
+        except Exception as exc:
             logger.error("Meta Ads sync failed: %s", exc)
-            conn.last_sync_error = str(exc)
-            if isinstance(exc, MetaAdsAuthError):
-                conn.connection_status = "expired" if "expired" in str(exc).lower() else "error"
-            sync_log.status = "failed"
-            sync_log.error_message = str(exc)
-            sync_log.completed_at = datetime.now(timezone.utc)
+            self.db.rollback()
+            now_utc = datetime.now(timezone.utc)
+            self._connection = None
+            refreshed_conn = self.get_connection()
+            if refreshed_conn:
+                refreshed_conn.last_sync_error = str(exc)
+                if isinstance(exc, MetaAdsAuthError):
+                    refreshed_conn.connection_status = (
+                        "expired" if "expired" in str(exc).lower() else "error"
+                    )
+            self.db.add(
+                SyncLog(
+                    store_id=self.store_id,
+                    sync_type="meta_ads_incremental" if incremental else "meta_ads_sync",
+                    status="failed",
+                    records_synced=0,
+                    error_message=str(exc),
+                    completed_at=now_utc,
+                )
+            )
             self.db.commit()
             return SyncResult(success=False, error_message=str(exc))
 

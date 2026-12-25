@@ -74,7 +74,14 @@ class GoogleAdsConnector(BaseConnector):
             if expiry <= now_utc + timedelta(minutes=5):
                 needs_refresh = True
 
-        if needs_refresh and conn.encrypted_refresh_token:
+        if needs_refresh:
+            if not conn.encrypted_refresh_token:
+                conn.connection_status = "expired"
+                conn.last_sync_error = (
+                    "Google Ads access token expired and no refresh token is available. Please reconnect."
+                )
+                self.db.commit()
+                raise GoogleAdsAuthError(conn.last_sync_error)
             try:
                 refresh_plain = decrypt_token(conn.encrypted_refresh_token)
                 tokens = refresh_access_token(refresh_plain)
@@ -179,11 +186,14 @@ class GoogleAdsConnector(BaseConnector):
         if not conn.provider_property_id:
             return SyncResult(success=False, error_message="No Google Ads customer account selected.")
 
+        sync_type = "google_ads_incremental" if incremental else "google_ads_sync"
+        started_at = datetime.now(timezone.utc)
         sync_log = SyncLog(
             store_id=self.store_id,
-            sync_type="google_ads_incremental" if incremental else "google_ads_sync",
+            sync_type=sync_type,
             status="started",
             records_synced=0,
+            started_at=started_at,
         )
         self.db.add(sync_log)
         self.db.flush()
@@ -218,14 +228,29 @@ class GoogleAdsConnector(BaseConnector):
                 records_synced=records_count,
                 details={"customer_id": conn.provider_property_id, "incremental": incremental},
             )
-        except (GoogleAdsAuthError, GoogleAdsRateLimitError, GoogleAdsClientError) as exc:
+        except Exception as exc:
             logger.error("Google Ads sync failed: %s", exc)
-            conn.last_sync_error = str(exc)
-            if isinstance(exc, GoogleAdsAuthError):
-                conn.connection_status = "error"
-            sync_log.status = "failed"
-            sync_log.error_message = str(exc)
-            sync_log.completed_at = datetime.now(timezone.utc)
+            self.db.rollback()
+            now_utc = datetime.now(timezone.utc)
+            self._connection = None
+            refreshed_conn = self.get_connection()
+            if refreshed_conn:
+                refreshed_conn.last_sync_error = str(exc)
+                if isinstance(exc, GoogleAdsAuthError):
+                    refreshed_conn.connection_status = (
+                        "expired" if "expired" in str(exc).lower() else "error"
+                    )
+            self.db.add(
+                SyncLog(
+                    store_id=self.store_id,
+                    sync_type=sync_type,
+                    status="failed",
+                    records_synced=0,
+                    error_message=str(exc),
+                    started_at=started_at,
+                    completed_at=now_utc,
+                )
+            )
             self.db.commit()
             return SyncResult(success=False, error_message=str(exc))
 

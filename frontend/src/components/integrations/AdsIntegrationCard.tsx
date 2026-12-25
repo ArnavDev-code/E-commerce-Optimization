@@ -100,12 +100,17 @@ export const AdsIntegrationCard: React.FC<AdsIntegrationCardProps> = ({
         is_manager: account.is_manager ?? false,
         login_customer_id: account.login_customer_id ?? null,
       }));
+      const firstSelectable = discovered.find((account) => !account.is_manager);
       setAccounts(discovered);
-      setAccountId(discovered[0]?.account_id ?? '');
+      setAccountId(firstSelectable?.account_id ?? '');
       if (result.warnings?.length) {
         setDiscoveryWarning(result.warnings.join(' '));
+      } else if (discovered.length > 0 && !firstSelectable) {
+        setDiscoveryWarning('Only manager accounts were found. Connect an account with direct client ad accounts to sync metrics.');
       }
-      if (discovered.length === 0) setMessage('No accessible advertising accounts were found.');
+      if (discovered.length === 0) {
+        setDiscoveryWarning('No accessible advertising accounts were found.');
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : `Failed to load ${title} accounts.`);
     } finally {
@@ -116,7 +121,7 @@ export const AdsIntegrationCard: React.FC<AdsIntegrationCardProps> = ({
   const selectedAccount = accounts.find((account) => account.account_id === accountId);
 
   const handleSelectAccount = async () => {
-    if (!selectedAccount) return;
+    if (!selectedAccount || selectedAccount.is_manager) return;
     setError(null);
     try {
       const payload =
@@ -163,6 +168,7 @@ export const AdsIntegrationCard: React.FC<AdsIntegrationCardProps> = ({
   };
 
   const handleDisconnect = async () => {
+    if (!window.confirm(`Disconnect ${title}? Stored credentials will be cleared.`)) return;
     setDisconnecting(true);
     setError(null);
     setMessage(null);
@@ -283,16 +289,21 @@ export const AdsIntegrationCard: React.FC<AdsIntegrationCardProps> = ({
             className="min-w-64 text-xs border border-slate-200 rounded-lg px-3 py-2 bg-white"
             aria-label={`Select ${title} account`}
           >
+            {accountId === '' && (
+              <option value="" disabled>
+                Select an advertising account…
+              </option>
+            )}
             {accounts.map((account) => (
-              <option key={account.account_id} value={account.account_id}>
+              <option key={account.account_id} value={account.account_id} disabled={account.is_manager}>
                 {account.name} · {account.account_id} · {account.currency}
-                {account.is_manager ? ' · Manager' : ''}
+                {account.is_manager ? ' · Manager (cannot sync directly)' : ''}
               </option>
             ))}
           </select>
           <button
             onClick={handleSelectAccount}
-            disabled={!selectedAccount}
+            disabled={!selectedAccount || selectedAccount.is_manager}
             className="text-xs font-semibold px-3 py-2 rounded-lg bg-slate-800 text-white disabled:opacity-50"
           >
             Use account
