@@ -18,8 +18,13 @@ services:
         value: staging
       - key: DEMO_MODE
         value: "true"
+      # Gemini is used once GEMINI_API_KEY is set; until then the built-in rules are used.
       - key: LLM_PROVIDER
-        value: fallback
+        value: gemini
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-3.5-flash-lite
       - key: SECRET_KEY
         generateValue: true
       - key: DATABASE_URL
