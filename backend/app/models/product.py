@@ -12,6 +12,7 @@ from sqlalchemy import (
     Date,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     Numeric,
     String,
@@ -19,6 +20,7 @@ from sqlalchemy import (
     UniqueConstraint,
     Uuid,
     func,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -62,7 +64,7 @@ class Product(Base):
     cost_source: Mapped[str | None] = mapped_column(
         String(50), nullable=True, comment="shopify|manual|upload"
     )
-    image_url: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    image_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -81,6 +83,18 @@ class Product(Base):
     order_items: Mapped[List[OrderItem]] = relationship("OrderItem", back_populates="product")
     leaks: Mapped[List[DetectedLeak]] = relationship("DetectedLeak", back_populates="product")
     experiments: Mapped[List[Experiment]] = relationship("Experiment", back_populates="product")
+
+    __table_args__ = (
+        Index("ix_products_store_status", "store_id", "status"),
+        Index(
+            "uq_products_store_shopify_id",
+            "store_id",
+            "shopify_product_id",
+            unique=True,
+            postgresql_where=text("shopify_product_id IS NOT NULL"),
+            sqlite_where=text("shopify_product_id IS NOT NULL"),
+        ),
+    )
 
 
 class ProductVariant(Base):
@@ -113,6 +127,17 @@ class ProductVariant(Base):
     product: Mapped[Product] = relationship("Product", back_populates="variants")
     inventory_snapshots: Mapped[List[InventorySnapshot]] = relationship(
         "InventorySnapshot", back_populates="variant", cascade="all, delete-orphan"
+    )
+
+    __table_args__ = (
+        Index(
+            "uq_product_variants_product_shopify_id",
+            "product_id",
+            "shopify_variant_id",
+            unique=True,
+            postgresql_where=text("shopify_variant_id IS NOT NULL"),
+            sqlite_where=text("shopify_variant_id IS NOT NULL"),
+        ),
     )
 
 

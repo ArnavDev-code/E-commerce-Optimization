@@ -12,6 +12,7 @@ from sqlalchemy import (
     Date,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     Numeric,
     String,
@@ -76,6 +77,10 @@ class Experiment(Base):
     product: Mapped[Product | None] = relationship("Product", back_populates="experiments")
     results: Mapped[List[ExperimentResult]] = relationship(
         "ExperimentResult", back_populates="experiment", cascade="all, delete-orphan"
+    )
+
+    __table_args__ = (
+        Index("ix_experiments_store_status_created", "store_id", "status", "created_at"),
     )
 
 

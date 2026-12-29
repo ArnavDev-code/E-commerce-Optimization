@@ -42,6 +42,17 @@ class Settings(BaseModel):
             os.getenv("DATABASE_URL", "sqlite:///./funnelleak.db")
         )
     )
+    DB_POOL_SIZE: int = Field(default_factory=lambda: int(os.getenv("DB_POOL_SIZE", "10")))
+    DB_MAX_OVERFLOW: int = Field(default_factory=lambda: int(os.getenv("DB_MAX_OVERFLOW", "20")))
+    DB_POOL_RECYCLE: int = Field(default_factory=lambda: int(os.getenv("DB_POOL_RECYCLE", "1800")))
+    DB_POOL_TIMEOUT: int = Field(default_factory=lambda: int(os.getenv("DB_POOL_TIMEOUT", "30")))
+    DB_STATEMENT_TIMEOUT_MS: int = Field(
+        default_factory=lambda: int(os.getenv("DB_STATEMENT_TIMEOUT_MS", "30000"))
+    )
+    DB_LOCK_TIMEOUT_MS: int = Field(
+        default_factory=lambda: int(os.getenv("DB_LOCK_TIMEOUT_MS", "5000"))
+    )
+    DB_SSL_MODE: str = Field(default_factory=lambda: os.getenv("DB_SSL_MODE", "").strip())
 
     # ── Security ──────────────────────────────────────────────────────────
     SECRET_KEY: str = Field(

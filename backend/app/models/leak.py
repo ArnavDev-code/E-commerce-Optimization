@@ -12,6 +12,7 @@ from sqlalchemy import (
     Date,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     JSON,
     Numeric,
@@ -81,6 +82,10 @@ class DetectedLeak(Base):
     )
     recommendations: Mapped[List[Recommendation]] = relationship(
         "Recommendation", back_populates="leak"
+    )
+
+    __table_args__ = (
+        Index("ix_detected_leaks_store_status_detected", "store_id", "status", "detected_at"),
     )
 
 
@@ -206,4 +211,8 @@ class Recommendation(Base):
     leak: Mapped[DetectedLeak | None] = relationship("DetectedLeak", back_populates="recommendations")
     experiments: Mapped[List[Experiment]] = relationship(
         "Experiment", back_populates="recommendation"
+    )
+
+    __table_args__ = (
+        Index("ix_recommendations_store_status_created", "store_id", "status", "created_at"),
     )

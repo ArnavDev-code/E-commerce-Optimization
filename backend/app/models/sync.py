@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import (
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
@@ -51,3 +52,7 @@ class SyncLog(Base):
 
     # Relationships
     store: Mapped[ConnectedStore] = relationship("ConnectedStore", back_populates="sync_logs")
+
+    __table_args__ = (
+        Index("ix_sync_logs_store_type_started", "store_id", "sync_type", "started_at"),
+    )
