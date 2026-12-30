@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import (
     DateTime,
     ForeignKey,
+    Index,
     String,
     Text,
     Uuid,
@@ -47,8 +48,12 @@ class WebhookDelivery(Base):
     )
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     received_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now(), nullable=False
+        DateTime(timezone=True), server_default=func.now(), nullable=False, index=True
     )
 
     # Relationships
     store: Mapped[ConnectedStore | None] = relationship("ConnectedStore")
+
+    __table_args__ = (
+        Index("ix_webhook_deliveries_store_received", "store_id", "received_at"),
+    )

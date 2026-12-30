@@ -11,12 +11,14 @@ from sqlalchemy import (
     Boolean,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     Numeric,
     String,
     Text,
     Uuid,
     func,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -83,6 +85,19 @@ class Order(Base):
         "OrderItem", back_populates="order", cascade="all, delete-orphan"
     )
 
+    __table_args__ = (
+        Index("ix_orders_store_order_date", "store_id", "order_date"),
+        Index("ix_orders_store_test_date", "store_id", "is_test", "order_date"),
+        Index(
+            "uq_orders_store_shopify_id",
+            "store_id",
+            "shopify_order_id",
+            unique=True,
+            postgresql_where=text("shopify_order_id IS NOT NULL"),
+            sqlite_where=text("shopify_order_id IS NOT NULL"),
+        ),
+    )
+
 
 class OrderItem(Base):
     """Represents a line item in an order."""
@@ -114,3 +129,14 @@ class OrderItem(Base):
     # Relationships
     order: Mapped[Order] = relationship("Order", back_populates="items")
     product: Mapped[Product | None] = relationship("Product", back_populates="order_items")
+
+    __table_args__ = (
+        Index(
+            "uq_order_items_order_shopify_line_id",
+            "order_id",
+            "shopify_line_item_id",
+            unique=True,
+            postgresql_where=text("shopify_line_item_id IS NOT NULL"),
+            sqlite_where=text("shopify_line_item_id IS NOT NULL"),
+        ),
+    )

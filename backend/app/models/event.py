@@ -12,9 +12,11 @@ from sqlalchemy import (
     Index,
     JSON,
     String,
+    Text,
     Uuid,
     func,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
@@ -44,10 +46,12 @@ class StorefrontEvent(Base):
     )
     session_id: Mapped[str | None] = mapped_column(String(255), nullable=True, index=True)
     shopify_product_id: Mapped[str | None] = mapped_column(String(100), nullable=True, index=True)
-    page_url: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    page_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     device_category: Mapped[str | None] = mapped_column(String(50), nullable=True)
     traffic_source: Mapped[str | None] = mapped_column(String(255), nullable=True)
-    event_data: Mapped[Any | None] = mapped_column(JSON, nullable=True)
+    event_data: Mapped[Any | None] = mapped_column(
+        JSON().with_variant(JSONB(), "postgresql"), nullable=True
+    )
     event_timestamp: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, index=True
     )
